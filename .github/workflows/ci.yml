@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: mini_oj_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      OJ_TEST_DB_PORT: 3306
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Make Maven wrapper executable
+        run: chmod +x mvnw
+      - name: Run tests
+        run: ./mvnw -B test
+
+  judge-e2e:
+    needs: test
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: mini_oj
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      OJ_DB_PORT: 33306
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Pull judge images
+        run: |
+          docker pull eclipse-temurin:17-jdk
+          docker pull python:3.12-slim
+      - name: Build application jar
+        run: ./mvnw -B -DskipTests package
+      - name: Start application
+        run: |
+          java -jar target/mini-oj-0.0.1-SNAPSHOT.jar > app.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fs http://127.0.0.1:8080/ > /dev/null; then
+              echo "application is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "application did not become ready in 60s"
+          tail -n 200 app.log
+          exit 1
+      - name: Run judge demo script
+        run: bash scripts/judge-demo.sh
+      - name: Upload application log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-log
+          path: app.log
