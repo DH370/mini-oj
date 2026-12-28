@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="|编辑题目 #${problem.id} - MiniOJ|">编辑题目 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+    <a th:if="${isAdmin}" th:href="@{/admin/problems}">管理</a>
+    <span class="spacer"></span>
+    <th:block th:if="${currentUsername != null}">
+        <span th:text="${currentUsername}" style="color:#cbd5e1;font-size:0.9rem;"></span>
+        <form class="inline-form" method="post" th:action="@{/logout}">
+            <button type="submit" class="btn btn-sm btn-secondary">退出登录</button>
+        </form>
+    </th:block>
+</nav>
+<main class="container">
+    <p><a th:href="@{/admin/problems}">&larr; 返回题目管理</a></p>
+    <h1>编辑题目 <span class="subtitle" th:text="|#${problem.id}|">#1</span></h1>
+    <p class="error" th:if="${error}" th:text="${error}"></p>
+
+    <form class="card-form" method="post" th:object="${problemForm}"
+          th:action="@{/admin/problems/{id}(id=${problem.id})}">
+        <label for="title">标题</label>
+        <input id="title" type="text" th:field="*{title}" maxlength="200" required>
+        <label for="description">题面</label>
+        <textarea id="description" th:field="*{description}" rows="8" required></textarea>
+        <div class="grid-2">
+            <div>
+                <label for="difficulty">难度</label>
+                <select id="difficulty" th:field="*{difficulty}">
+                    <option value="EASY">简单</option>
+                    <option value="MEDIUM">中等</option>
+                    <option value="HARD">困难</option>
+                </select>
+            </div>
+            <div></div>
+            <div>
+                <label for="timeLimitMs">时间限制（ms）</label>
+                <input id="timeLimitMs" type="number" th:field="*{timeLimitMs}" min="100" max="10000" required>
+            </div>
+            <div>
+                <label for="memoryLimitMb">内存限制（MB）</label>
+                <input id="memoryLimitMb" type="number" th:field="*{memoryLimitMb}" min="64" max="1024" required>
+            </div>
+        </div>
+        <label><input type="checkbox" th:field="*{isPublic}"> 公开（未公开的题目仅管理员可见）</label>
+        <div class="row-actions" style="margin-top:0.75rem;">
+            <button type="submit">保存题目</button>
+            <a class="btn btn-secondary" th:href="@{/admin/problems}">返回列表</a>
+            <a class="btn btn-secondary" th:href="@{/problems/{id}(id=${problem.id})}">查看前台</a>
+        </div>
+    </form>
+
+    <h2>测试点</h2>
+    <p class="table-muted" th:if="${#lists.isEmpty(cases)}">暂无测试点。</p>
+    <div th:unless="${#lists.isEmpty(cases)}">
+        <div class="card" th:each="tc : ${cases}">
+            <form method="post"
+                  th:action="@{/admin/problems/{pid}/cases/{cid}(pid=${problem.id}, cid=${tc.id})}">
+                <div class="hint" th:text="|测试点 #${tc.id}（顺序号 ${tc.orderNo}）|">测试点</div>
+                <div class="grid-2">
+                    <div>
+                        <label>输入</label>
+                        <textarea name="input" rows="3" th:text="${tc.input}"></textarea>
+                    </div>
+                    <div>
+                        <label>期望输出</label>
+                        <textarea name="expectedOutput" rows="3" th:text="${tc.expectedOutput}"></textarea>
+                    </div>
+                </div>
+                <div class="row-actions" style="margin-top:0.5rem; align-items:center;">
+                    <label><input type="checkbox" name="isSample" value="true" th:checked="${tc.isSample}"> 样例</label>
+                    <label>顺序号 <input type="number" name="orderNo" th:value="${tc.orderNo}" min="1" max="1000" required style="width:6rem; display:inline-block;"></label>
+                    <button type="submit" class="btn btn-sm">保存测试点</button>
+                </div>
+            </form>
+            <form method="post" style="margin-top:0.5rem;"
+                  th:action="@{/admin/problems/{pid}/cases/{cid}/delete(pid=${problem.id}, cid=${tc.id})}"
+                  onsubmit="return confirm('确认删除该测试点？')">
+                <button type="submit" class="btn btn-sm btn-danger">删除测试点</button>
+            </form>
+        </div>
+    </div>
+
+    <h2>新增测试点</h2>
+    <form class="card-form" method="post" th:action="@{/admin/problems/{id}/cases(id=${problem.id})}">
+        <div class="grid-2">
+            <div>
+                <label>输入</label>
+                <textarea name="input" rows="3"></textarea>
+            </div>
+            <div>
+                <label>期望输出</label>
+                <textarea name="expectedOutput" rows="3" required></textarea>
+            </div>
+        </div>
+        <div class="row-actions" style="margin-top:0.5rem; align-items:center;">
+            <label><input type="checkbox" name="isSample" value="true"> 样例</label>
+            <label>顺序号 <input type="number" name="orderNo" value="1" min="1" max="1000" required style="width:6rem; display:inline-block;"></label>
+            <button type="submit">新增测试点</button>
+        </div>
+    </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>题目列表 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+    <a th:if="${isAdmin}" th:href="@{/admin/problems}">管理</a>
+    <span class="spacer"></span>
+    <th:block th:if="${currentUsername != null}">
+        <span th:text="${currentUsername}" style="color:#cbd5e1;font-size:0.9rem;"></span>
+        <form class="inline-form" method="post" th:action="@{/logout}">
+            <button type="submit" class="btn btn-sm btn-secondary">退出登录</button>
+        </form>
+    </th:block>
+    <th:block th:if="${currentUsername == null}">
+        <a th:href="@{/login}">登录</a>
+        <a th:href="@{/register}">注册</a>
+    </th:block>
+</nav>
+<main class="container">
+    <h1>题目列表</h1>
+    <p class="table-muted" th:if="${#lists.isEmpty(problems)}">暂无公开题目。</p>
+    <table th:unless="${#lists.isEmpty(problems)}">
+        <thead>
+        <tr>
+            <th>#</th>
+            <th>标题</th>
+            <th>难度</th>
+            <th>时间限制</th>
+            <th>内存限制</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="p : ${problems}">
+            <td th:text="${p.id}">1</td>
+            <td><a th:href="@{/problems/{id}(id=${p.id})}" th:text="${p.title}">标题</a></td>
+            <td th:text="${p.difficulty.label}">简单</td>
+            <td th:text="|${p.timeLimitMs} ms|">1000 ms</td>
+            <td th:text="|${p.memoryLimitMb} MB|">256 MB</td>
+        </tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>

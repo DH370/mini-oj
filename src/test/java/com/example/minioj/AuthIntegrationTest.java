@@ -147,9 +147,8 @@ class AuthIntegrationTest {
         assertThat(adminCount).isEqualTo(1);
 
         MockHttpSession admin = login("admin", "admin123");
-        // No AdminProblemController exists yet at this task; reaching the dispatcher proves ROLE_ADMIN passed /admin/** rules.
         mockMvc.perform(get("/admin/problems").session(admin))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk());
     }
 
     @Test

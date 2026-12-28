@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="|${problem.title} - MiniOJ|">题目 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+    <a th:if="${isAdmin}" th:href="@{/admin/problems}">管理</a>
+    <span class="spacer"></span>
+    <th:block th:if="${currentUsername != null}">
+        <span th:text="${currentUsername}" style="color:#cbd5e1;font-size:0.9rem;"></span>
+        <form class="inline-form" method="post" th:action="@{/logout}">
+            <button type="submit" class="btn btn-sm btn-secondary">退出登录</button>
+        </form>
+    </th:block>
+    <th:block th:if="${currentUsername == null}">
+        <a th:href="@{/login}">登录</a>
+        <a th:href="@{/register}">注册</a>
+    </th:block>
+</nav>
+<main class="container">
+    <p><a th:href="@{/}">&larr; 返回题目列表</a></p>
+    <h1 th:text="${problem.title}">标题</h1>
+    <p class="hint">
+        <span th:text="${problem.difficulty.label}">简单</span> ·
+        时间限制 <span th:text="|${problem.timeLimitMs} ms|">1000 ms</span> ·
+        内存限制 <span th:text="|${problem.memoryLimitMb} MB|">256 MB</span>
+    </p>
+    <pre class="statement" th:text="${problem.description}">题面</pre>
+
+    <h2>样例</h2>
+    <p class="table-muted" th:if="${#lists.isEmpty(samples)}">暂无样例。</p>
+    <div th:unless="${#lists.isEmpty(samples)}">
+        <div class="card" th:each="s, st : ${samples}">
+            <h3 th:text="|样例 ${st.count}|" style="margin:0 0 0.5rem;">样例</h3>
+            <div class="grid-2">
+                <div>
+                    <div class="hint">输入</div>
+                    <pre class="code" th:text="${s.input}"></pre>
+                </div>
+                <div>
+                    <div class="hint">输出</div>
+                    <pre class="code" th:text="${s.expectedOutput}"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+</body>
+</html>
