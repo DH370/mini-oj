@@ -1,0 +1,98 @@
+package com.example.minioj.judge;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@ConfigurationProperties(prefix = "oj.judge")
+public class JudgeProperties {
+
+    private boolean enabled = true;
+    private int threads = 2;
+    private long pollIntervalMs = 1000;
+    private long recoveryIntervalMs = 30000;
+    private long heartbeatIntervalMs = 10000;
+    private String dockerBin = "docker";
+    private String workDir = "./data/judge";
+    private int compileTimeoutSeconds = 15;
+    private long outputLimitBytes = 1048576;
+    private int compileOutputLimitChars = 16384;
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public int getThreads() {
+        return threads;
+    }
+
+    public void setThreads(int threads) {
+        this.threads = threads;
+    }
+
+    public long getPollIntervalMs() {
+        return pollIntervalMs;
+    }
+
+    public void setPollIntervalMs(long pollIntervalMs) {
+        this.pollIntervalMs = pollIntervalMs;
+    }
+
+    public long getRecoveryIntervalMs() {
+        return recoveryIntervalMs;
+    }
+
+    public void setRecoveryIntervalMs(long recoveryIntervalMs) {
+        this.recoveryIntervalMs = recoveryIntervalMs;
+    }
+
+    public long getHeartbeatIntervalMs() {
+        return heartbeatIntervalMs;
+    }
+
+    public void setHeartbeatIntervalMs(long heartbeatIntervalMs) {
+        this.heartbeatIntervalMs = heartbeatIntervalMs;
+    }
+
+    public String getDockerBin() {
+        return dockerBin;
+    }
+
+    public void setDockerBin(String dockerBin) {
+        this.dockerBin = dockerBin;
+    }
+
+    public String getWorkDir() {
+        return workDir;
+    }
+
+    public void setWorkDir(String workDir) {
+        this.workDir = workDir;
+    }
+
+    public int getCompileTimeoutSeconds() {
+        return compileTimeoutSeconds;
+    }
+
+    public void setCompileTimeoutSeconds(int compileTimeoutSeconds) {
+        this.compileTimeoutSeconds = compileTimeoutSeconds;
+    }
+
+    public long getOutputLimitBytes() {
+        return outputLimitBytes;
+    }
+
+    public void setOutputLimitBytes(long outputLimitBytes) {
+        this.outputLimitBytes = outputLimitBytes;
+    }
+
+    public int getCompileOutputLimitChars() {
+        return compileOutputLimitChars;
+    }
+
+    public void setCompileOutputLimitChars(int compileOutputLimitChars) {
+        this.compileOutputLimitChars = compileOutputLimitChars;
+    }
+}
