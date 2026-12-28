@@ -59,7 +59,7 @@ echo "==> Opening problem page 1"
 problem_page="$(curl -sS -b "$COOKIE_JAR" "$BASE_URL/problems/1")"
 CSRF_TOKEN="$(printf '%s' "$problem_page" | sed -n 's/.*name="_csrf" content="\([^"]*\)".*/\1/p' | head -n 1)"
 CSRF_HEADER="$(printf '%s' "$problem_page" | sed -n 's/.*name="_csrf_header" content="\([^"]*\)".*/\1/p' | head -n 1)"
-PROBLEM_ID="$(printf '%s' "$problem_page" | sed -n 's/.*name="problemId" value="\([0-9]*\)".*/\1/p' | head -n 1)"
+PROBLEM_ID="$(printf '%s' "$problem_page" | sed -n 's/.*data-problem-id="\([0-9]*\)".*/\1/p' | head -n 1)"
 if [ -z "$CSRF_TOKEN" ] || [ -z "$PROBLEM_ID" ]; then
     echo "FAIL: cannot parse CSRF token or problemId from /problems/1"
     exit 1

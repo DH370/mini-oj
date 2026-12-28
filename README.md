@@ -3,7 +3,7 @@
 MiniOJ 是一个基于 Spring Boot 的在线判题系统（Online Judge）：用户注册登录后可以浏览题目、提交 Java / Python 代码，后台 Worker 在 Docker 容器中编译并逐用例运行代码，返回 AC / WA / TLE / MLE / CE / RE / OLE / SE 等判定结果，并提供提交记录查询与排行榜。
 
 
-> 当前验证状态：核心功能与 59 个自动化测试已完成（57 个通过、2 个 Docker 真容器测试默认跳过）。**本机没有 Docker，Docker 真容器判题路径与 `scripts/judge-demo.sh` 端到端演示尚未在本机实际跑通**，详见「演示材料」「测试说明」「已知限制」。
+> 当前验证状态：核心功能与 59 个自动化测试已完成（57 个通过、2 个 Docker 真容器测试默认跳过；以 `-Doj.docker.it=true` 启用后 2/2 通过）。已在本机 Windows 11 + Docker Desktop 4.103.0（WSL 2）+ MySQL 8.4 上跑通 Docker 真容器判题路径与 `scripts/judge-demo.sh` 端到端演示（8/8 场景通过：Java AC / Python AC / Java WA / Java CE / Python RE / Python TLE / Python MLE / Python OLE）。GitHub Actions 工作流尚未在 Actions 上实际执行（仓库未推送），详见「演示材料」「测试说明」「已知限制」。
 
 ## 功能清单
 
@@ -164,7 +164,7 @@ docker compose up -d mysql
 
 `docker-compose.yml` 会启动 `mysql:8.4` 容器并映射到宿主机端口 `33306`，数据库名 `mini_oj`，root 空密码。
 
-方式 B：Windows 无 Docker，但本机安装了 MySQL 8.4（默认路径 `C:\Program Files\MySQL\MySQL Server 8.4`）：
+方式 B：不使用 Docker，直接使用本机安装的 MySQL 8.4（Windows，默认路径 `C:\Program Files\MySQL\MySQL Server 8.4`）：
 
 ```powershell
 & '.\scripts\db-local.ps1' start
@@ -191,7 +191,7 @@ docker compose up -d mysql
 
 ### 判题演示脚本（需要 Docker）
 
-在应用已启动且 Docker 可用的前提下：
+在应用已启动、Docker Desktop / Engine 可用且本机已可拉取 `eclipse-temurin:17-jdk`、`python:3.12-slim` 两个镜像的前提下：
 
 ```bash
 BASE_URL=http://127.0.0.1:8080 bash scripts/judge-demo.sh
@@ -199,7 +199,7 @@ BASE_URL=http://127.0.0.1:8080 bash scripts/judge-demo.sh
 
 脚本会注册演示用户、登录、向 A+B Problem 提交一组 Java / Python 代码，并轮询结果断言 8 个场景：Java AC、Python AC、Java WA、Java CE、Python RE、Python TLE、Python MLE、Python OLE。
 
-> 注意：本机当前未安装 Docker，因此该脚本**尚未在本机实际运行通过**；在 GitHub Actions 的 `judge-e2e` job 或有 Docker 的机器上运行后才能验证完整判题链路。详见「已知限制」。
+> 注意：运行应用的 JVM 进程 PATH 中需要能找到 `docker` 命令（Windows 下 Docker Desktop 安装后通常为 `C:\Program Files\Docker\Docker\resources\bin`）；找不到时提交会被判为 `SE`（不会伪装成通过）。判题使用的镜像需要提前拉好（Docker Hub 访问受限时可使用可用镜像源拉取后再 `docker tag` 成 `eclipse-temurin:17-jdk` 与 `python:3.12-slim`）。脚本内用 `python3` 解析 JSON，Windows Git Bash 中请确保 `python3` 可调用。
 
 ## 环境变量
 
@@ -235,8 +235,8 @@ OJ_TEST_DB_PORT=3306 ./mvnw test
 
 当前测试规模（本机 Windows + MySQL 8.4 实测）：
 
-- 合计 **59** 个测试：57 个通过、2 个跳过；
-- 跳过的是 `DockerCodeRunnerDockerTest`：仅当传入 `-Doj.docker.it=true` 且本机 Docker 可用时才会运行，用于验证真实容器的 Java / Python 编译与运行；
+- 默认合计 **59** 个测试：57 个通过、2 个跳过；
+- 跳过的是 `DockerCodeRunnerDockerTest`：仅当传入 `-Doj.docker.it=true` 且本机 Docker 可用时才会运行，用于验证真实容器的 Java / Python 编译与运行；本机启用后实测 `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0`（2/2 通过）；
 - 主要测试类：`OutputComparatorTest`（9）、`VerdictDeciderTest`（9）、`AuthIntegrationTest`（5）、`ProblemAdminIntegrationTest`（8）、`SubmissionApiIntegrationTest`（6）、`SubmissionCoordinatorIntegrationTest`（5）、`DockerCommandBuilderTest`（4）、`JudgeWorkerIntegrationTest`（8）、`LeaderboardIntegrationTest`（2）、`MiniOjApplicationTests`（1）、`DockerCodeRunnerDockerTest`（2，默认跳过）。
 
 真容器测试（需要 Docker）：
@@ -245,11 +245,13 @@ OJ_TEST_DB_PORT=3306 ./mvnw test
 ./mvnw -Dtest=DockerCodeRunnerDockerTest -Doj.docker.it=true test
 ```
 
-判题端到端演示（需要运行中的应用 + Docker）：
+本机实测：`DockerCodeRunnerDockerTest` 2/2 通过。判题端到端演示（需要运行中的应用 + Docker）：
 
 ```bash
 bash scripts/judge-demo.sh
 ```
+
+本机实测：8/8 场景全部通过（`PASS=8 FAIL=0`）。
 
 ### 测试覆盖的关键点
 
@@ -271,10 +273,8 @@ bash scripts/judge-demo.sh
 
 ## 演示材料
 
-当前状态：**待有 Docker 环境后补充真实截图 / GIF**。
 
-- 本机（Windows 无 Docker）已完成：题目列表/详情、登录注册、提交与异步队列状态的本地冒烟验证；但提交在无 Docker 环境下会被判为 `SE`（系统错误），无法产出 AC 的真实判题截图，因此这里不放任何伪造或占位截图。
-- 补齐方式：在装有 Docker Desktop 的 Windows 或 Linux 机器上启动 MySQL + 应用后，运行 `bash scripts/judge-demo.sh`（截图可记录注册登录、题目页、AC 结果详情页、排行榜页），或把仓库推送到 GitHub 运行 `CI` workflow 的 `judge-e2e`。
+- 本机（Windows 11 + Docker Desktop 4.103.0 + MySQL 8.4）已完成：注册登录、题目页提交、真实容器判题的 8 场景端到端脚本（`scripts/judge-demo.sh`，`PASS=8 FAIL=0`）；此前无 Docker 时的页面与队列冒烟结果见 SDD 记录。
 
 ## 目录结构
 
@@ -304,7 +304,7 @@ mini-oj/
 
 ## 已知限制
 
-- **本机未完成 Docker 相关的真实验证**：没有运行中的 Docker，`DockerCodeRunnerDockerTest` 与 `scripts/judge-demo.sh` 均未在本机实际跑通；本机冒烟时确认，在没有 Docker 的环境下提交会被 Worker 领取并结束为 `SE`（`compile_output` 为 `无法启动 docker: Cannot run program "docker": CreateProcess error=2`），不会伪装成通过。
+- **Docker 真容器与端到端已完成本机验证，但 GitHub Actions 尚未在线上执行**：本机 Windows 11 + Docker Desktop 4.103.0（WSL 2）下 `DockerCodeRunnerDockerTest` 2/2 通过、`scripts/judge-demo.sh` 8/8 通过；但 `CI` workflow 尚未在 GitHub Actions 中运行（仓库未推送）。另外，在没有 Docker 或 JVM 进程 PATH 中找不到 `docker` 的环境下，提交会被 Worker 领取并结束为 `SE`（`compile_output` 报告无法启动 docker），不会伪装成通过。
 - 不支持代码重判；修改题目测试点不会重新判定历史提交。
 - 未实现公开部署相关能力：没有 HTTPS/TLS 终止、限流、验证码、IP 黑名单、审计日志等。
 - 内存使用量（`memoryKB`）当前未从容器中采集，字段保留为 0；耗时按墙钟时间记录。
