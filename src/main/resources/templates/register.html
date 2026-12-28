@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>注册 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+</nav>
+<main class="container narrow">
+    <h1>注册</h1>
+    <p class="error" th:if="${error}" th:text="${error}"></p>
+    <form class="card-form" method="post" th:action="@{/register}">
+        <label for="username">用户名</label>
+        <input id="username" type="text" name="username" th:value="${username}" required autofocus>
+        <span class="hint">3–20 位字母、数字或下划线</span>
+        <label for="password">密码</label>
+        <input id="password" type="password" name="password" required>
+        <span class="hint">6–50 位</span>
+        <label for="confirmPassword">确认密码</label>
+        <input id="confirmPassword" type="password" name="confirmPassword" required>
+        <button type="submit">注册</button>
+    </form>
+    <p>已有账号？<a th:href="@{/login}">登录</a></p>
+</main>
+</body>
+</html>
