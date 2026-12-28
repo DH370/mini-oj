@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>排行榜 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+    <a th:if="${isAdmin}" th:href="@{/admin/problems}">管理</a>
+    <span class="spacer"></span>
+    <th:block th:if="${currentUsername != null}">
+        <span th:text="${currentUsername}" style="color:#cbd5e1;font-size:0.9rem;"></span>
+        <form class="inline-form" method="post" th:action="@{/logout}">
+            <button type="submit" class="btn btn-sm btn-secondary">退出登录</button>
+        </form>
+    </th:block>
+    <th:block th:if="${currentUsername == null}">
+        <a th:href="@{/login}">登录</a>
+        <a th:href="@{/register}">注册</a>
+    </th:block>
+</nav>
+<main class="container">
+    <h1>排行榜</h1>
+    <p class="table-muted" th:if="${#lists.isEmpty(rows)}">暂无用户数据。</p>
+    <table th:unless="${#lists.isEmpty(rows)}">
+        <thead>
+        <tr>
+            <th>名次</th>
+            <th>用户名</th>
+            <th>通过题数</th>
+            <th>总提交数</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="row, stat : ${rows}">
+            <td th:text="${stat.index + 1}">1</td>
+            <td th:text="${row.username}">username</td>
+            <td th:text="${row.solved}">0</td>
+            <td th:text="${row.totalSubmissions}">0</td>
+        </tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>
