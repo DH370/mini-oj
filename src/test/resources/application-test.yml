@@ -1,0 +1,7 @@
+spring:
+  datasource:
+    url: jdbc:mysql://${OJ_DB_HOST:127.0.0.1}:${OJ_TEST_DB_PORT:33306}/mini_oj_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+
+oj:
+  judge:
+    enabled: false

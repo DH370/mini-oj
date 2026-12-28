@@ -1,0 +1,27 @@
+server:
+  port: ${OJ_PORT:8080}
+
+spring:
+  application:
+    name: mini-oj
+  datasource:
+    url: jdbc:mysql://${OJ_DB_HOST:127.0.0.1}:${OJ_DB_PORT:33306}/${OJ_DB_NAME:mini_oj}?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${OJ_DB_USERNAME:root}
+    password: ${OJ_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+      schema-locations: classpath:schema.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+oj:
+  judge:
+    enabled: ${OJ_JUDGE_ENABLED:true}
+  admin-password: ${OJ_ADMIN_PASSWORD:admin123}

@@ -1,0 +1,9 @@
+target/
+.m2repo/
+.data/
+data/
+*.log
+.idea/
+*.iml
+.DS_Store
+.superpowers/
