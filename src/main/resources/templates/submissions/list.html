@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>我的提交 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+    <a th:if="${isAdmin}" th:href="@{/admin/problems}">管理</a>
+    <span class="spacer"></span>
+    <span th:text="${currentUsername}" style="color:#cbd5e1;font-size:0.9rem;"></span>
+    <form class="inline-form" method="post" th:action="@{/logout}">
+        <button type="submit" class="btn btn-sm btn-secondary">退出登录</button>
+    </form>
+</nav>
+<main class="container">
+    <h1>我的提交</h1>
+    <p class="table-muted" th:if="${#lists.isEmpty(submissions)}">还没有提交记录。</p>
+    <table th:unless="${#lists.isEmpty(submissions)}">
+        <thead>
+        <tr>
+            <th>ID</th>
+            <th>题目</th>
+            <th>语言</th>
+            <th>状态</th>
+            <th>结果</th>
+            <th>提交时间</th>
+            <th>操作</th>
+        </tr>
+        </thead>
+        <tbody>
+        <tr th:each="s : ${submissions}">
+            <td th:text="${s.id}">1</td>
+            <td th:text="${problems[s.problemId] != null ? problems[s.problemId] : ('#' + s.problemId)}">题目</td>
+            <td th:text="${s.language}">JAVA</td>
+            <td th:text="${s.status.name() == 'PENDING' ? '排队中' : (s.status.name() == 'JUDGING' ? '判题中' : '已完成')}">排队中</td>
+            <td th:text="${s.result == null ? '-' : s.result.name()}">-</td>
+            <td th:text="${s.createdAt != null ? s.createdAt.toString().replace('T',' ').substring(0,19) : ''}">2026-01-01</td>
+            <td><a th:href="@{/submissions/{id}(id=${s.id})}">查看详情</a></td>
+        </tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>

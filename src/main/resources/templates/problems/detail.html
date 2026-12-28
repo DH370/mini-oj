@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="|${problem.title} - MiniOJ|">题目 - MiniOJ</title>
     <link rel="stylesheet" th:href="@{/css/app.css}">
+    <meta th:if="${currentUsername != null}" name="_csrf" th:content="${_csrf.token}">
+    <meta th:if="${currentUsername != null}" name="_csrf_header" th:content="${_csrf.headerName}">
 </head>
 <body>
 <nav class="nav">
@@ -52,6 +54,50 @@
             </div>
         </div>
     </div>
+
+    <h2>提交代码</h2>
+    <p th:if="${currentUsername == null}"><a th:href="@{/login}">登录后提交</a></p>
+    <form th:if="${currentUsername != null}" id="submit-form" class="card-form"
+          th:attr="data-problem-id=${problem.id}">
+        <label for="language">语言</label>
+        <select id="language" name="language">
+            <option th:each="lang : ${languages}" th:value="${lang}" th:text="${lang}">JAVA</option>
+        </select>
+        <label for="sourceCode">源代码</label>
+        <textarea id="sourceCode" name="sourceCode" rows="12" required></textarea>
+        <div class="row-actions" style="margin-top:0.5rem; align-items:center;">
+            <button type="submit">提交</button>
+            <span class="hint">提交后进入判题队列，可在此处或“我的提交”中查看进度。</span>
+        </div>
+        <div class="error" style="display:none;"></div>
+    </form>
+
+    <h2>我的提交</h2>
+    <p class="table-muted" th:if="${currentUsername == null}">登录后可查看自己的提交记录。</p>
+    <th:block th:if="${currentUsername != null}">
+        <p class="table-muted" th:if="${#lists.isEmpty(mySubmissions)}">还没有提交过本题。</p>
+        <table th:unless="${#lists.isEmpty(mySubmissions)}">
+            <thead>
+            <tr>
+                <th>提交时间</th>
+                <th>语言</th>
+                <th>状态</th>
+                <th>结果</th>
+                <th>操作</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="s : ${mySubmissions}">
+                <td th:text="${s.createdAt != null ? s.createdAt.toString().replace('T',' ').substring(0,19) : ''}">2026-01-01</td>
+                <td th:text="${s.language}">JAVA</td>
+                <td th:text="${s.status.name() == 'PENDING' ? '排队中' : (s.status.name() == 'JUDGING' ? '判题中' : '已完成')}">排队中</td>
+                <td th:text="${s.result == null ? '-' : s.result.name()}">-</td>
+                <td><a th:href="@{/submissions/{id}(id=${s.id})}">查看详情</a></td>
+            </tr>
+            </tbody>
+        </table>
+    </th:block>
 </main>
+<script th:if="${currentUsername != null}" th:src="@{/js/submit.js}"></script>
 </body>
 </html>

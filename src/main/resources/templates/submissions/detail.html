@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="|提交 #${submission.id} - MiniOJ|">提交详情 - MiniOJ</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav class="nav">
+    <a class="brand" th:href="@{/}">MiniOJ</a>
+    <a th:href="@{/}">首页</a>
+    <a th:href="@{/leaderboard}">排行榜</a>
+    <a th:href="@{/submissions}">我的提交</a>
+    <a th:if="${isAdmin}" th:href="@{/admin/problems}">管理</a>
+    <span class="spacer"></span>
+    <span th:text="${currentUsername}" style="color:#cbd5e1;font-size:0.9rem;"></span>
+    <form class="inline-form" method="post" th:action="@{/logout}">
+        <button type="submit" class="btn btn-sm btn-secondary">退出登录</button>
+    </form>
+</nav>
+<main class="container">
+    <p><a th:href="@{/submissions}">&larr; 返回我的提交</a></p>
+    <div id="submission-detail"
+         th:attr="data-status=${submission.status.name()},data-id=${submission.id}">
+        <h1 th:text="|提交 #${submission.id}|">提交 #1</h1>
+        <div class="card">
+            <div class="grid-2">
+                <div>
+                    <div class="hint">题目</div>
+                    <a th:if="${detail.problemTitle != null}"
+                       th:href="@{/problems/{id}(id=${submission.problemId})}"
+                       th:text="${detail.problemTitle}">题目</a>
+                    <span th:if="${detail.problemTitle == null}" th:text="|题目 #${submission.problemId}|">题目</span>
+                </div>
+                <div>
+                    <div class="hint">语言</div>
+                    <span th:text="${detail.language}">JAVA</span>
+                </div>
+                <div>
+                    <div class="hint">状态</div>
+                    <span id="status-text"
+                          th:text="${detail.status == 'PENDING' ? '排队中' : (detail.status == 'JUDGING' ? '判题中' : '已完成')}">排队中</span>
+                </div>
+                <div>
+                    <div class="hint">结果</div>
+                    <span id="result-text" th:text="${detail.result == null ? '-' : detail.result}">-</span>
+                </div>
+                <div>
+                    <div class="hint">通过用例</div>
+                    <span id="passed-text" th:text="|${detail.passedCases} / ${detail.totalCases}|">0 / 0</span>
+                </div>
+                <div>
+                    <div class="hint">耗时 / 内存</div>
+                    <span id="time-text" th:text="|${detail.timeUsedMs} ms|">0 ms</span> /
+                    <span id="memory-text" th:text="|${detail.memoryUsedKb} KB|">0 KB</span>
+                </div>
+            </div>
+        </div>
+
+        <h2>源代码</h2>
+        <pre class="code" th:text="${submission.sourceCode}">source</pre>
+
+        <th:block th:if="${detail.compileOutput != null and !detail.compileOutput.isEmpty()}">
+            <h2>编译输出</h2>
+            <pre class="code" th:text="${detail.compileOutput}">compile output</pre>
+        </th:block>
+
+        <h2>用例结果</h2>
+        <p class="table-muted" th:if="${#lists.isEmpty(detail.cases)}">暂无判题结果。</p>
+        <table th:unless="${#lists.isEmpty(detail.cases)}">
+            <thead>
+            <tr>
+                <th>用例号</th>
+                <th>状态</th>
+                <th>耗时（ms）</th>
+                <th>内存（KB）</th>
+                <th>输出预览</th>
+            </tr>
+            </thead>
+            <tbody id="cases-body">
+            <tr th:each="c : ${detail.cases}">
+                <td th:text="${c.caseNo}">1</td>
+                <td th:text="${c.status}">AC</td>
+                <td th:text="${c.timeMs}">0</td>
+                <td th:text="${c.memoryKb}">0</td>
+                <td th:text="${c.outputPreview != null ? c.outputPreview : ''}"></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</main>
+<script th:src="@{/js/submission-detail.js}"></script>
+</body>
+</html>
