@@ -4,6 +4,9 @@ import com.example.minioj.config.DataInitializer;
 import com.example.minioj.problem.Difficulty;
 import com.example.minioj.problem.Problem;
 import com.example.minioj.problem.ProblemMapper;
+import com.example.minioj.submission.Submission;
+import com.example.minioj.submission.SubmissionService;
+import com.example.minioj.submission.SubmissionStatus;
 import com.example.minioj.user.Role;
 import com.example.minioj.user.User;
 import com.example.minioj.user.UserMapper;
@@ -24,6 +27,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,6 +58,8 @@ class SubmissionApiIntegrationTest {
     private UserMapper userMapper;
     @Autowired
     private PasswordEncoder passwordEncoder;
+    @Autowired
+    private SubmissionService submissionService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -65,6 +71,53 @@ class SubmissionApiIntegrationTest {
         jdbc.update("DELETE FROM problems");
         jdbc.update("DELETE FROM users");
         dataInitializer.run();
+    }
+
+    @Test
+    void chineseErrorReasonIsReturnedInJsonMessage() throws Exception {
+        MockHttpSession alice = createUserAndLogin("alice");
+        long problemId = problemIdByTitle("A+B Problem");
+
+        mockMvc.perform(post("/api/submissions").session(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(problemId, "JAVA", "x".repeat(65537))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("代码长度不能超过 65536 字符"));
+
+        mockMvc.perform(post("/api/submissions").session(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(problemId, "CPP", "int main(){}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("不支持的语言"));
+
+        mockMvc.perform(post("/api/submissions").session(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(problemId, "JAVA", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("必填参数缺失或格式不正确"));
+
+        mockMvc.perform(post("/api/submissions").session(alice).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(99999999L, "JAVA", "public class Main{}")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("题目不存在"));
+    }
+
+    @Test
+    void listMineOmitsSourceCodeColumn() throws Exception {
+        MockHttpSession alice = createUserAndLogin("alice");
+        long problemId = problemIdByTitle("A+B Problem");
+        long uid = userIdByName("alice");
+        createSubmission(alice, problemId, "JAVA", "public class Main{}");
+
+        List<Submission> list = submissionService.listMine(uid);
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).getSourceCode()).isNull();
+        assertThat(list.get(0).getStatus()).isEqualTo(SubmissionStatus.PENDING);
+        assertThat(list.get(0).getCreatedAt()).isNotNull();
+
+        assertThat(submissionService.listForSubmissionForm(uid, problemId)).hasSize(1);
+        assertThat(submissionService.listForSubmissionForm(uid, problemId).get(0).getSourceCode()).isNull();
     }
 
     private MockHttpSession login(String username, String password) throws Exception {
@@ -178,7 +231,7 @@ class SubmissionApiIntegrationTest {
         mockMvc.perform(post("/api/submissions").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(valid))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value("未登录或会话已过期"));
+                .andExpect(jsonPath("$.message").value("未登录或会话已过期"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM submissions", Integer.class)).isZero();
 
         MockHttpSession alice = createUserAndLogin("alice");
@@ -226,7 +279,8 @@ class SubmissionApiIntegrationTest {
         long bobSubmissionId = insertRawSubmission(problemId, userIdByName("bob"), "PYTHON", "print(1)", "PENDING", null, 0, 0);
 
         mockMvc.perform(get("/api/submissions/" + aliceSubmissionId).session(bob))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("无权查看该提交"));
         mockMvc.perform(get("/submissions/" + aliceSubmissionId).session(bob))
                 .andExpect(status().isForbidden());
 
@@ -239,7 +293,7 @@ class SubmissionApiIntegrationTest {
 
         mockMvc.perform(get("/api/submissions/" + aliceSubmissionId))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value("未登录或会话已过期"));
+                .andExpect(jsonPath("$.message").value("未登录或会话已过期"));
         mockMvc.perform(get("/submissions"))
                 .andExpect(status().is3xxRedirection());
 
@@ -299,7 +353,7 @@ class SubmissionApiIntegrationTest {
 
         mockMvc.perform(get("/api/submissions/" + submissionId))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value("未登录或会话已过期"));
+                .andExpect(jsonPath("$.message").value("未登录或会话已过期"));
     }
 
     @Test

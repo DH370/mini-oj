@@ -14,6 +14,8 @@ import org.springframework.ui.ExtendedModelMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -38,5 +40,29 @@ class AuthControllerTest {
 
         assertThat(view).isEqualTo("register");
         assertThat(model.get("error")).isEqualTo("用户名已存在");
+    }
+
+    @Test
+    void multiBytePasswordExceeding72BytesIsRejectedWithout500() {
+        String password = "密".repeat(25);
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        String view = controller.register("alice", password, password, model);
+
+        assertThat(view).isEqualTo("register");
+        assertThat(String.valueOf(model.get("error"))).contains("72");
+        verify(userMapper, never()).insert(any(User.class));
+    }
+
+    @Test
+    void multiBytePasswordWithin72BytesIsAccepted() {
+        String password = "密".repeat(20);
+        when(passwordEncoder.encode(password)).thenReturn("hash");
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        String view = controller.register("alice", password, password, model);
+
+        assertThat(view).isEqualTo("redirect:/login?registered");
+        verify(userMapper).insert(any(User.class));
     }
 }

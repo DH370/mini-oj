@@ -45,8 +45,9 @@ public class AuthController {
         String error = null;
         if (username == null || !USERNAME_PATTERN.matcher(username).matches()) {
             error = "用户名需为 3–20 位字母、数字或下划线";
-        } else if (password == null || password.length() < 6 || password.length() > 50) {
-            error = "密码长度需为 6–50 位";
+        } else if (password == null || password.length() < 6 || password.length() > 50
+                || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            error = "密码长度需为 6–50 位，且 UTF-8 编码不超过 72 字节（中文建议不超过 24 字）";
         } else if (confirmPassword == null || !confirmPassword.equals(password)) {
             error = "两次输入的密码不一致";
         } else if (userMapper.findByUsername(username) != null) {

@@ -82,18 +82,36 @@ public class AdminProblemController {
     }
 
     @PostMapping("/{id}")
-    public String update(@PathVariable long id, @ModelAttribute ProblemForm form, RedirectAttributes redirectAttributes) {
+    public String update(@PathVariable long id, @ModelAttribute("problemForm") ProblemForm form,
+                         Model model, RedirectAttributes redirectAttributes) {
         try {
             problemService.update(id, form);
         } catch (IllegalArgumentException e) {
-            redirectAttributes.addFlashAttribute("error", e.getMessage());
+            model.addAttribute("error", e.getMessage());
+            model.addAttribute("problem", problemService.getForView(id, true));
+            List<TestCase> cases = problemService.allCases(id);
+            model.addAttribute("cases", cases);
+            model.addAttribute("nextOrderNo", cases.stream().mapToInt(TestCase::getOrderNo).max().orElse(0) + 1);
+            model.addAttribute("editing", true);
+            return "admin/problem-cases";
         }
+        redirectAttributes.addFlashAttribute("message", "题目已保存");
         return "redirect:/admin/problems/" + id;
     }
 
     @PostMapping("/{id}/delete")
     public String delete(@PathVariable long id) {
         problemService.softDelete(id);
+        return "redirect:/admin/problems";
+    }
+
+    @PostMapping("/{id}/restore")
+    public String restore(@PathVariable long id, RedirectAttributes redirectAttributes) {
+        try {
+            problemService.restore(id);
+        } catch (IllegalArgumentException e) {
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        }
         return "redirect:/admin/problems";
     }
 

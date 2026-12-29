@@ -163,6 +163,10 @@ public class JudgeWorker {
     }
 
     private void complete(long id, String token, SubmissionCompletion completion) {
+        if (Thread.currentThread().isInterrupted()) {
+            log.info("judge worker interrupted; leaving submissionId={} for stale recovery", id);
+            return;
+        }
         if (!coordinator.complete(id, token, completion)) {
             log.warn("stale judge attempt discarded, submissionId={}", id);
         }

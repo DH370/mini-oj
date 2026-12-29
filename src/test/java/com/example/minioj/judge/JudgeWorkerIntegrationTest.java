@@ -311,4 +311,24 @@ class JudgeWorkerIntegrationTest {
         assertThat(result.get("result")).isNull();
         assertThat(caseCount(submissionId)).isZero();
     }
+
+    @Test
+    void interruptedJudgeLeavesSubmissionForRecoveryInsteadOfWritingSe() {
+        when(codeRunner.compile(anyLong(), anyString(), any(Language.class), anyString()))
+                .thenAnswer(inv -> {
+                    Thread.currentThread().interrupt();
+                    return new CompileResult(false, true, "编译被中断");
+                });
+        try {
+            assertThat(worker.judgeNext()).isTrue();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            Map<String, Object> result = row(submissionId);
+            assertThat(result.get("status")).isEqualTo("JUDGING");
+            assertThat(result.get("result")).isNull();
+            assertThat(result.get("attempt_count")).isEqualTo(1);
+            assertThat(caseCount(submissionId)).isZero();
+        } finally {
+            Thread.interrupted();
+        }
+    }
 }

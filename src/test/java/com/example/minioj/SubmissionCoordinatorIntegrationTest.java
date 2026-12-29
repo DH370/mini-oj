@@ -221,6 +221,25 @@ class SubmissionCoordinatorIntegrationTest {
     }
 
     @Test
+    void staleAttemptExceedingMaxAttemptsIsMarkedSeNotRequeued() {
+        List<Submission> seeded = seed(1);
+        long id = seeded.get(0).getId();
+        coordinator.claimNext().orElseThrow();
+        jdbc.update("UPDATE submissions SET attempt_count = 3 WHERE id = ?", id);
+        jdbc.update("UPDATE submissions SET judge_heartbeat_at = DATE_SUB(NOW(3), INTERVAL 120 SECOND) WHERE id = ?", id);
+
+        assertThat(coordinator.recoverStale()).isEqualTo(1);
+
+        Map<String, Object> after = row(id);
+        assertThat(after.get("status")).isEqualTo("FINISHED");
+        assertThat(after.get("result")).isEqualTo("SE");
+        assertThat(after.get("judge_token")).isNull();
+        assertThat(after.get("finished_at")).isNotNull();
+        assertThat(coordinator.claimNext()).isEmpty();
+        assertThat(coordinator.recoverStale()).isZero();
+    }
+
+    @Test
     void staleTokenCannotCompleteOrInsertCases() {
         List<Submission> seeded = seed(2);
         long first = seeded.get(0).getId();

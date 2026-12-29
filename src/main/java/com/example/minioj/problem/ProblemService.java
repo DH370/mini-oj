@@ -12,6 +12,8 @@ import java.util.List;
 @Service
 public class ProblemService {
 
+    private static final int MAX_TESTCASE_DATA_CHARS = 1_000_000;
+
     private final ProblemMapper problemMapper;
     private final TestCaseMapper testCaseMapper;
 
@@ -64,6 +66,7 @@ public class ProblemService {
         if (form.getFirstExpectedOutput() == null || form.getFirstExpectedOutput().isEmpty()) {
             throw new IllegalArgumentException("至少需要 1 个测试点");
         }
+        validateTestCaseData(form.getFirstInput(), form.getFirstExpectedOutput());
         LocalDateTime now = LocalDateTime.now();
         Problem problem = new Problem();
         problem.setTitle(form.getTitle());
@@ -112,6 +115,19 @@ public class ProblemService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         problem.setIsDeleted(true);
+        problem.setUpdatedAt(LocalDateTime.now());
+        problemMapper.updateById(problem);
+    }
+
+    @Transactional
+    public void restore(long id) {
+        Problem problem = lockProblem(id);
+        Long caseCount = testCaseMapper.selectCount(new LambdaQueryWrapper<TestCase>()
+                .eq(TestCase::getProblemId, id));
+        if (caseCount == null || caseCount == 0) {
+            throw new IllegalArgumentException("题目至少需要 1 个测试点才能恢复");
+        }
+        problem.setIsDeleted(false);
         problem.setUpdatedAt(LocalDateTime.now());
         problemMapper.updateById(problem);
     }
@@ -170,11 +186,11 @@ public class ProblemService {
         if (form.getDifficulty() == null) {
             throw new IllegalArgumentException("难度不能为空");
         }
-        if (form.getTimeLimitMs() == null || form.getTimeLimitMs() < 100 || form.getTimeLimitMs() > 10000) {
-            throw new IllegalArgumentException("时间限制需在 100–10000 ms");
+        if (form.getTimeLimitMs() == null || form.getTimeLimitMs() < 500 || form.getTimeLimitMs() > 10000) {
+            throw new IllegalArgumentException("时间限制需在 500–10000 ms");
         }
-        if (form.getMemoryLimitMb() == null || form.getMemoryLimitMb() < 64 || form.getMemoryLimitMb() > 1024) {
-            throw new IllegalArgumentException("内存限制需在 64–1024 MB");
+        if (form.getMemoryLimitMb() == null || form.getMemoryLimitMb() < 128 || form.getMemoryLimitMb() > 1024) {
+            throw new IllegalArgumentException("内存限制需在 128–1024 MB");
         }
     }
 
@@ -182,15 +198,27 @@ public class ProblemService {
         if (form.getExpectedOutput() == null || form.getExpectedOutput().isEmpty()) {
             throw new IllegalArgumentException("期望输出不能为空");
         }
+        validateTestCaseData(form.getInput(), form.getExpectedOutput());
         if (form.getOrderNo() == null || form.getOrderNo() < 1 || form.getOrderNo() > 1000) {
             throw new IllegalArgumentException("顺序号需在 1–1000");
         }
     }
 
-    private void lockProblem(long problemId) {
-        if (problemMapper.selectByIdForUpdate(problemId) == null) {
+    private void validateTestCaseData(String input, String expectedOutput) {
+        if (input != null && input.length() > MAX_TESTCASE_DATA_CHARS) {
+            throw new IllegalArgumentException("测试点输入不能超过 1000000 字符");
+        }
+        if (expectedOutput != null && expectedOutput.length() > MAX_TESTCASE_DATA_CHARS) {
+            throw new IllegalArgumentException("测试点期望输出不能超过 1000000 字符");
+        }
+    }
+
+    private Problem lockProblem(long problemId) {
+        Problem problem = problemMapper.selectByIdForUpdate(problemId);
+        if (problem == null) {
             throw new IllegalArgumentException("题目不存在");
         }
+        return problem;
     }
 
     private void requireUniqueOrderNo(long problemId, Integer orderNo, Long excludingCaseId) {

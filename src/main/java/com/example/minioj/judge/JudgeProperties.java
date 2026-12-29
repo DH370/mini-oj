@@ -10,6 +10,8 @@ public class JudgeProperties {
     private long pollIntervalMs = 1000;
     private long recoveryIntervalMs = 30000;
     private long heartbeatIntervalMs = 10000;
+    private long staleTimeoutMs = 60000;
+    private int maxAttempts = 3;
     private String dockerBin = "docker";
     private String workDir = "./data/judge";
     private int compileTimeoutSeconds = 15;
@@ -55,6 +57,22 @@ public class JudgeProperties {
 
     public void setHeartbeatIntervalMs(long heartbeatIntervalMs) {
         this.heartbeatIntervalMs = heartbeatIntervalMs;
+    }
+
+    public long getStaleTimeoutMs() {
+        return staleTimeoutMs;
+    }
+
+    public void setStaleTimeoutMs(long staleTimeoutMs) {
+        this.staleTimeoutMs = staleTimeoutMs;
+    }
+
+    public int getMaxAttempts() {
+        return maxAttempts;
+    }
+
+    public void setMaxAttempts(int maxAttempts) {
+        this.maxAttempts = maxAttempts;
     }
 
     public String getDockerBin() {

@@ -75,6 +75,7 @@
     <h2>我的提交</h2>
     <p class="table-muted" th:if="${currentUsername == null}">登录后可查看自己的提交记录。</p>
     <th:block th:if="${currentUsername != null}">
+        <p class="table-muted">按提交时间倒序显示最近 200 条提交。</p>
         <p class="table-muted" th:if="${#lists.isEmpty(mySubmissions)}">还没有提交过本题。</p>
         <table th:unless="${#lists.isEmpty(mySubmissions)}">
             <thead>

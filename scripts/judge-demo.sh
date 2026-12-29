@@ -55,13 +55,23 @@ if [ "$login_out" != "302" ]; then
     exit 1
 fi
 
-echo "==> Opening problem page 1"
-problem_page="$(curl -sS -b "$COOKIE_JAR" "$BASE_URL/problems/1")"
+index_page="$(curl -sS -b "$COOKIE_JAR" "$BASE_URL/")"
+DISCOVERED_ID="$(printf '%s' "$index_page" | grep 'A+B Problem' | grep -oE '/problems/[0-9]+' | head -n 1 | cut -d/ -f3)"
+if [ -z "$DISCOVERED_ID" ]; then
+    DISCOVERED_ID="$(printf '%s' "$index_page" | grep -oE '/problems/[0-9]+' | head -n 1 | cut -d/ -f3)"
+fi
+if [ -z "$DISCOVERED_ID" ]; then
+    echo "FAIL: no public problem link found on $BASE_URL/"
+    exit 1
+fi
+
+echo "==> Opening problem page $DISCOVERED_ID"
+problem_page="$(curl -sS -b "$COOKIE_JAR" "$BASE_URL/problems/$DISCOVERED_ID")"
 CSRF_TOKEN="$(printf '%s' "$problem_page" | sed -n 's/.*name="_csrf" content="\([^"]*\)".*/\1/p' | head -n 1)"
 CSRF_HEADER="$(printf '%s' "$problem_page" | sed -n 's/.*name="_csrf_header" content="\([^"]*\)".*/\1/p' | head -n 1)"
 PROBLEM_ID="$(printf '%s' "$problem_page" | sed -n 's/.*data-problem-id="\([0-9]*\)".*/\1/p' | head -n 1)"
 if [ -z "$CSRF_TOKEN" ] || [ -z "$PROBLEM_ID" ]; then
-    echo "FAIL: cannot parse CSRF token or problemId from /problems/1"
+    echo "FAIL: cannot parse CSRF token or problemId from /problems/$DISCOVERED_ID"
     exit 1
 fi
 [ -n "$CSRF_HEADER" ] || CSRF_HEADER="X-CSRF-TOKEN"

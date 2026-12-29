@@ -38,7 +38,7 @@ public class SecurityConfig {
         AuthenticationEntryPoint apiEntryPoint = (request, response, authException) -> {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"error\":\"未登录或会话已过期\"}");
+            response.getWriter().write("{\"message\":\"未登录或会话已过期\"}");
         };
         LinkedHashMap<RequestMatcher, AuthenticationEntryPoint> entryPoints = new LinkedHashMap<>();
         entryPoints.put(apiRequest, apiEntryPoint);

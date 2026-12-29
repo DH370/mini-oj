@@ -3,6 +3,7 @@ package com.example.minioj.judge;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
@@ -26,7 +27,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 @Component
@@ -39,7 +39,8 @@ public class DockerCodeRunner implements CodeRunner {
             "Cannot connect to the Docker daemon",
             "Error response from daemon",
             "Unable to find image",
-            "pull access denied"
+            "pull access denied",
+            "executable file not found"
     };
 
     private final JudgeProperties props;
@@ -119,8 +120,9 @@ public class DockerCodeRunner implements CodeRunner {
         if (timedOut && text.isEmpty()) {
             text = "编译超时";
         }
-        boolean dockerError = exitCode == 125 && looksLikeDockerError(text);
+        boolean dockerError = (exitCode == 125 || exitCode == 127) && looksLikeDockerError(text);
         boolean success = finished && !dockerError && exitCode == 0;
+        sealContainerAccess(attemptDir);
         return new CompileResult(success, dockerError, text);
     }
 
@@ -146,7 +148,8 @@ public class DockerCodeRunner implements CodeRunner {
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
         AtomicLong totalBytes = new AtomicLong();
-        AtomicReference<Termination> stopReason = new AtomicReference<>();
+        AtomicBoolean oleTriggered = new AtomicBoolean(false);
+        AtomicBoolean timeoutTriggered = new AtomicBoolean(false);
         AtomicBoolean sawOom = new AtomicBoolean(false);
         AtomicBoolean killInFlight = new AtomicBoolean(false);
         Runnable requestKill = () -> {
@@ -173,7 +176,7 @@ public class DockerCodeRunner implements CodeRunner {
                     if (remaining > 0) {
                         stdout.write(buf, 0, Math.min(n, remaining));
                     }
-                    if (total > outputLimitBytes && stopReason.compareAndSet(null, Termination.OUTPUT_LIMIT)) {
+                    if (total > outputLimitBytes && oleTriggered.compareAndSet(false, true)) {
                         requestKill.run();
                     }
                 }
@@ -204,7 +207,7 @@ public class DockerCodeRunner implements CodeRunner {
                     }
                     int keep = Math.min(combined.length, 32);
                     window = Arrays.copyOfRange(combined, combined.length - keep, combined.length);
-                    if (total > outputLimitBytes && stopReason.compareAndSet(null, Termination.OUTPUT_LIMIT)) {
+                    if (total > outputLimitBytes && oleTriggered.compareAndSet(false, true)) {
                         requestKill.run();
                     }
                 }
@@ -239,12 +242,10 @@ public class DockerCodeRunner implements CodeRunner {
             if (!process.isAlive()) {
                 return;
             }
-            Termination reason = stopReason.get();
-            if (reason == null) {
-                if (stopReason.compareAndSet(null, Termination.TIMEOUT)) {
-                    requestKill.run();
-                }
-            } else if (reason == Termination.TIMEOUT || reason == Termination.OUTPUT_LIMIT) {
+            if (!oleTriggered.get()) {
+                timeoutTriggered.compareAndSet(false, true);
+            }
+            if (timeoutTriggered.get() || oleTriggered.get()) {
                 requestKill.run();
             }
         }, allowedMs, 500, TimeUnit.MILLISECONDS);
@@ -254,7 +255,9 @@ public class DockerCodeRunner implements CodeRunner {
             try {
                 boolean finished = process.waitFor(maxWaitMs, TimeUnit.MILLISECONDS);
                 if (!finished) {
-                    stopReason.compareAndSet(null, Termination.TIMEOUT);
+                    if (!oleTriggered.get()) {
+                        timeoutTriggered.set(true);
+                    }
                     killContainer(containerName);
                     process.destroyForcibly();
                     process.waitFor(2000, TimeUnit.MILLISECONDS);
@@ -262,7 +265,6 @@ public class DockerCodeRunner implements CodeRunner {
             } catch (InterruptedException e) {
                 interrupted = true;
                 Thread.currentThread().interrupt();
-                stopReason.set(Termination.COMPLETED);
                 requestKill.run();
                 process.destroyForcibly();
             }
@@ -284,7 +286,8 @@ public class DockerCodeRunner implements CodeRunner {
             if (sawOom.get() && !stderrText.contains("OutOfMemoryError") && !stderrText.contains("MemoryError")) {
                 stderrText = stderrText + "\nOutOfMemoryError";
             }
-            Termination termination = stopReason.get() == null ? Termination.COMPLETED : stopReason.get();
+            Termination termination = oleTriggered.get() ? Termination.OUTPUT_LIMIT
+                    : timeoutTriggered.get() ? Termination.TIMEOUT : Termination.COMPLETED;
             return new CaseRunResult(termination, oomKilled, exitCode, stdoutText, stderrText,
                     elapsedMs, 0L, dockerError);
         } finally {
@@ -296,11 +299,42 @@ public class DockerCodeRunner implements CodeRunner {
 
     @Override
     public void cleanup(long submissionId, String judgeToken) {
-        Path attemptDir = attemptDir(submissionId, judgeToken);
-        if (!Files.exists(attemptDir)) {
+        deleteRecursively(attemptDir(submissionId, judgeToken));
+    }
+
+    @Scheduled(initialDelayString = "${oj.judge.work-dir-cleanup-initial-delay-ms:60000}",
+            fixedDelayString = "${oj.judge.work-dir-cleanup-interval-ms:3600000}")
+    public void cleanupOldWorkDirs() {
+        cleanupWorkDirsOlderThan(System.currentTimeMillis() - 2L * 60 * 60 * 1000L);
+    }
+
+    void cleanupWorkDirsOlderThan(long cutoffEpochMs) {
+        Path root = Paths.get(props.getWorkDir()).toAbsolutePath().normalize();
+        if (!Files.isDirectory(root)) {
             return;
         }
-        try (Stream<Path> walk = Files.walk(attemptDir)) {
+        try (Stream<Path> entries = Files.list(root)) {
+            entries.filter(Files::isDirectory)
+                    .filter(dir -> dir.getFileName().toString().matches("\\d+-[0-9a-fA-F-]{32,36}"))
+                    .forEach(dir -> {
+                        try {
+                            if (Files.getLastModifiedTime(dir).toMillis() < cutoffEpochMs) {
+                                deleteRecursively(dir);
+                            }
+                        } catch (IOException e) {
+                            log.warn("检查判题残留目录失败 {}: {}", dir, e.getMessage());
+                        }
+                    });
+        } catch (IOException e) {
+            log.warn("扫描判题残留目录失败 {}: {}", root, e.getMessage());
+        }
+    }
+
+    private void deleteRecursively(Path dir) {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
@@ -309,7 +343,7 @@ public class DockerCodeRunner implements CodeRunner {
                 }
             });
         } catch (IOException e) {
-            log.warn("清理判题目录失败 {}: {}", attemptDir, e.getMessage());
+            log.warn("清理判题目录失败 {}: {}", dir, e.getMessage());
         }
     }
 
@@ -320,14 +354,31 @@ public class DockerCodeRunner implements CodeRunner {
 
     private void grantContainerAccess(Path dir, Path sourceFile) {
         try {
-            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxrwx"));
-            Files.setPosixFilePermissions(sourceFile, PosixFilePermissions.fromString("rw-rw-rw-"));
+            // Compile runs as uid 65534; it only needs write+traverse on the
+            // directory and read on the source file. Run containers then see
+            // this same directory through a read-only bind mount.
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwx-wx"));
+            Files.setPosixFilePermissions(sourceFile, PosixFilePermissions.fromString("rw-r--r--"));
         } catch (IOException | UnsupportedOperationException e) {
-            dir.toFile().setReadable(true, false);
-            dir.toFile().setWritable(true, false);
-            dir.toFile().setExecutable(true, false);
-            sourceFile.toFile().setReadable(true, false);
-            sourceFile.toFile().setWritable(true, false);
+            // Non-POSIX filesystems (e.g. Windows bind mounts) do not map
+            // POSIX ownership; Docker Desktop handles access to the share.
+        }
+    }
+
+    private void sealContainerAccess(Path dir) {
+        try {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+            try (Stream<Path> walk = Files.walk(dir)) {
+                walk.filter(Files::isRegularFile).forEach(p -> {
+                    try {
+                        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rw-r--r--"));
+                    } catch (IOException | UnsupportedOperationException ignored) {
+                        // Compiled files may be owned by the container uid.
+                    }
+                });
+            }
+        } catch (IOException | UnsupportedOperationException e) {
+            // Non-POSIX filesystems: no mode change needed.
         }
     }
 

@@ -199,7 +199,7 @@ class ProblemAdminIntegrationTest {
                         .param("firstInput", "1 2")
                         .param("firstExpectedOutput", "3"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("内存限制需在 64–1024 MB")));
+                .andExpect(content().string(containsString("内存限制需在 128–1024 MB")));
 
         mockMvc.perform(post("/admin/problems").session(admin).with(csrf())
                         .param("title", "坏时间")
@@ -211,7 +211,19 @@ class ProblemAdminIntegrationTest {
                         .param("firstInput", "1 2")
                         .param("firstExpectedOutput", "3"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("时间限制需在 100–10000 ms")));
+                .andExpect(content().string(containsString("时间限制需在 500–10000 ms")));
+
+        mockMvc.perform(post("/admin/problems").session(admin).with(csrf())
+                        .param("title", "小限时")
+                        .param("description", "题目描述")
+                        .param("difficulty", "EASY")
+                        .param("timeLimitMs", "100")
+                        .param("memoryLimitMb", "256")
+                        .param("isPublic", "true")
+                        .param("firstInput", "1 2")
+                        .param("firstExpectedOutput", "3"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("时间限制需在 500–10000 ms")));
 
         assertThat(problemMapper.selectCount(null)).isEqualTo(2);
     }
@@ -304,6 +316,36 @@ class ProblemAdminIntegrationTest {
     }
 
     @Test
+    void oversizedTestCaseDataIsRejected() throws Exception {
+        MockHttpSession admin = admin();
+        createProblem(admin, "大测试点题", "true").andExpect(status().is3xxRedirection());
+        long id = problemIdByTitle("大测试点题");
+
+        mockMvc.perform(post("/admin/problems/" + id + "/cases").session(admin).with(csrf())
+                        .param("input", "x".repeat(1_000_001))
+                        .param("expectedOutput", "5")
+                        .param("orderNo", "2"))
+                .andExpect(status().is3xxRedirection());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM test_cases WHERE problem_id = ?", Integer.class, id)).isEqualTo(1);
+    }
+
+    @Test
+    void restoreFailsWithoutTestCases() throws Exception {
+        MockHttpSession admin = admin();
+        long id = problemIdByTitle("最大值");
+        mockMvc.perform(post("/admin/problems/" + id + "/delete").session(admin).with(csrf()))
+                .andExpect(status().is3xxRedirection());
+        jdbc.update("DELETE FROM test_cases WHERE problem_id = ?", id);
+
+        mockMvc.perform(post("/admin/problems/" + id + "/restore").session(admin).with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/admin/problems"));
+        assertThat(problemMapper.selectById(id).getIsDeleted()).isTrue();
+    }
+
+    @Test
     void softDeleteHidesProblemFromPublicButKeepsHistoryVisibleToAdmin() throws Exception {
         MockHttpSession admin = admin();
         long id = problemIdByTitle("A+B Problem");
@@ -335,6 +377,41 @@ class ProblemAdminIntegrationTest {
         mockMvc.perform(get("/admin/problems/" + id).session(admin))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("内部题")));
+    }
+
+    @Test
+    void softDeletedProblemCanBeRestored() throws Exception {
+        MockHttpSession admin = admin();
+        long id = problemIdByTitle("最大值");
+
+        mockMvc.perform(post("/admin/problems/" + id + "/delete").session(admin).with(csrf()))
+                .andExpect(status().is3xxRedirection());
+        assertThat(problemMapper.selectById(id).getIsDeleted()).isTrue();
+
+        mockMvc.perform(post("/admin/problems/" + id + "/restore").session(admin).with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/admin/problems"));
+        assertThat(problemMapper.selectById(id).getIsDeleted()).isFalse();
+    }
+
+    @Test
+    void invalidUpdateKeepsFormInputsAndShowsChineseError() throws Exception {
+        MockHttpSession admin = admin();
+        long id = problemIdByTitle("A+B Problem");
+
+        mockMvc.perform(post("/admin/problems/" + id).session(admin).with(csrf())
+                        .param("title", "改后的标题")
+                        .param("description", "输入两个整数 a、b，输出它们的和。")
+                        .param("difficulty", "EASY")
+                        .param("timeLimitMs", "100")
+                        .param("memoryLimitMb", "256")
+                        .param("isPublic", "true"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("admin/problem-cases"))
+                .andExpect(content().string(containsString("时间限制需在 500–10000 ms")))
+                .andExpect(content().string(containsString("value=\"100\"")));
+
+        assertThat(problemMapper.selectById(id).getTitle()).isEqualTo("A+B Problem");
     }
 
     @Test

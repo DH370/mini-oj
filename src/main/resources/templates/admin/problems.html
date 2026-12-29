@@ -57,6 +57,10 @@
                           onsubmit="return confirm('确认删除该题目？')">
                         <button type="submit" class="btn btn-sm btn-danger">删除</button>
                     </form>
+                    <form class="inline-form" th:if="${p.isDeleted}" method="post"
+                          th:action="@{/admin/problems/{id}/restore(id=${p.id})}">
+                        <button type="submit" class="btn btn-sm btn-secondary">恢复</button>
+                    </form>
                 </div>
             </td>
         </tr>

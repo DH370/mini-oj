@@ -17,8 +17,8 @@ public final class VerdictDecider {
             return Verdict.TLE;
         }
         String err = stderr == null ? "" : stderr;
-        if (oomKilled || exitCode == 137
-                || err.contains("OutOfMemoryError") || err.contains("MemoryError")) {
+        if (oomKilled || (exitCode != 0
+                && (exitCode == 137 || err.contains("OutOfMemoryError") || err.contains("MemoryError")))) {
             return Verdict.MLE;
         }
         if (exitCode != 0) {

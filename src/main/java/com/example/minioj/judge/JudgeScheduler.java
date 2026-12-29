@@ -24,11 +24,16 @@ public class JudgeScheduler {
     private final JudgeProperties props;
     private final AtomicInteger active = new AtomicInteger();
     private final ExecutorService executor;
+    private volatile boolean shuttingDown;
 
     public JudgeScheduler(JudgeWorker worker, SubmissionCoordinator coordinator, JudgeProperties props) {
         this.worker = worker;
         this.coordinator = coordinator;
         this.props = props;
+        if (props.getStaleTimeoutMs() <= props.getHeartbeatIntervalMs() * 2) {
+            log.warn("stale-timeout-ms({}) 不应小于等于两倍心跳间隔({})，可能导致正常判题被误回收",
+                    props.getStaleTimeoutMs(), props.getHeartbeatIntervalMs());
+        }
         AtomicInteger counter = new AtomicInteger();
         int threads = Math.max(1, props.getThreads());
         this.executor = Executors.newFixedThreadPool(threads, r -> {
@@ -41,7 +46,7 @@ public class JudgeScheduler {
     @Scheduled(fixedDelayString = "${oj.judge.poll-interval-ms:1000}")
     public void poll() {
         int limit = Math.max(1, props.getThreads());
-        while (active.get() < limit) {
+        while (!shuttingDown && active.get() < limit) {
             Optional<Claim> claimOpt;
             try {
                 claimOpt = coordinator.claimNext();
@@ -83,5 +88,22 @@ public class JudgeScheduler {
 
     public int activeCount() {
         return active.get();
+    }
+
+    @jakarta.annotation.PreDestroy
+    public void shutdown() {
+        shuttingDown = true;
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+                if (!executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    log.warn("judge worker executor did not terminate after interruption");
+                }
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
     }
 }

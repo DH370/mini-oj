@@ -75,17 +75,17 @@ DockerCodeRunner（docker run 隔离容器 + 输出/超时监控 + docker inspec
 5. 编译阶段：Java 使用 `javac -encoding UTF-8 Main.java`，Python 使用 `python3 -c "compile(open('main.py', encoding='utf-8').read(), 'main.py', 'exec')"`（只做语法检查，不写字节码缓存），编译超时 15 秒；编译输出截断到 16384 字符。
 6. 运行阶段：按测试点顺序逐条执行，每个测试点一个容器；遇到第一个非 AC 的结果即停止后续用例；全部通过则整体为 AC。每个用例除题目时间限制外还有收敛等待上限：watchdog 在 `ceil(时间限制 × 语言系数)` 到期后尝试 `docker kill` 并定期重试；若宿主进程在额外 `oj.judge.run-termination-grace-ms`（默认 5000ms）内仍未退出，会强制销毁该 `docker run` 进程并继续后续清理，避免判题线程永久阻塞。
 7. 结果落库使用 `WHERE status = 'JUDGING' AND judge_token = ?` 的条件更新，只有更新成功才写入逐用例记录；超时 Worker 的迟到结果会被丢弃。
-8. 恢复机制：每 30 秒扫描 `status = 'JUDGING'` 且心跳超过 60 秒的提交，重置为 `PENDING` 并清空 token，等待重新领取。
+8. 恢复机制：每 30 秒扫描 `status = 'JUDGING'` 且心跳超过 `oj.judge.stale-timeout-ms`（默认 60 秒）的提交：`attempt_count` 未达 `oj.judge.max-attempts`（默认 3）时重置为 `PENDING` 并清空 token 等待重新领取，达到上限则直接置为 `FINISHED` + `SE` 结束。token 围栏保证结果只被首个有效回写生效（不保证代码绝对只执行一次）。
 
 ### 判定优先级（`VerdictDecider`）
 
 1. Docker 不可用 / 容器执行基础设施错误 → `SE`
 2. 输出超限 → `OLE`
 3. 超时（墙钟时间超过 `ceil(时间限制 × 语言时间系数)`）→ `TLE`
-4. 容器被 OOM Kill、退出码 137、stderr 含 `OutOfMemoryError` 或 `MemoryError` → `MLE`
+4. 容器被 OOM Kill，或退出码非 0 且为 137 / stderr 含 `OutOfMemoryError`、`MemoryError` → `MLE`（退出码为 0 时不因 stderr 关键词误判 MLE）
 5. 退出码非 0 → `RE`
 6. 输出标准化后与期望一致 → `AC`
-7. 其他非零退出情况 → `WA`（运行正常结束但输出不一致）
+7. 退出码 0 但输出不一致 → `WA`
 
 ### 结果码
 
@@ -94,7 +94,7 @@ DockerCodeRunner（docker run 隔离容器 + 输出/超时监控 + docker inspec
 | AC | Accepted，全部测试点通过 |
 | WA | Wrong Answer，运行正常结束但输出与期望不一致 |
 | TLE | Time Limit Exceeded，超过时间限制 |
-| MLE | Memory Limit Exceeded，超出内存限制（OOM Kill / 退出码 137 / 堆或 Python 内存错误） |
+| MLE | Memory Limit Exceeded，超出内存限制（OOM Kill / 非 0 退出码 137 / 非 0 退出且 stderr 含堆或 Python 内存错误） |
 | CE | Compile Error，编译阶段失败 |
 | RE | Runtime Error，运行阶段非零退出 |
 | OLE | Output Limit Exceeded，输出超过 1 MiB |
@@ -109,20 +109,21 @@ DockerCodeRunner（docker run 隔离容器 + 输出/超时监控 + docker inspec
 
 ### 状态机
 
-`PENDING`（排队中）→ `JUDGING`（判题中）→ `FINISHED`（完成）；心跳丢失的 `JUDGING` 在超时后回收为 `PENDING`。
+`PENDING`（排队中）→ `JUDGING`（判题中）→ `FINISHED`（完成）；心跳丢失且未超重试上限的 `JUDGING` 超时回收为 `PENDING`，超过上限则直接 `FINISHED`（`SE`）。
 
 ## 语言与资源限制
 
 | 项 | 规则 |
 | --- | --- |
 | 支持语言 | `JAVA`（`eclipse-temurin:17-jdk`，入口类 `Main`，`Main.java`）；`PYTHON`（`python:3.12-slim`，`main.py`） |
-| 时间限制 | 按题目 `time_limit_ms` × 语言时间系数（Java、Python 均为 `2.0`），向上取整 |
+| 时间限制 | 按题目 `time_limit_ms` × 语言时间系数（Java、Python 均为 `2.0`），向上取整；墙钟含容器启动开销，后台可设 500–10000 ms |
+| 题目内存范围 | 后台可设 128–1024 MB（避免 Java `-Xmx` 保底 64M 吃满小容器限额） |
 | 内存上限 | 运行容器 `--memory {limit}m --memory-swap {limit}m`（禁用 swap 扩张） |
 | Java 堆 | `-Xmx` 为 `max(64, floor(memoryLimitMb × 0.6))` MB，并带 `-XX:-UsePerfData` |
-| 输出上限 | stdout + stderr 合计 1 MiB（1048576 字节），超出后终止容器并判 OLE；终止原因一旦记录不会被后续超时覆盖 |
-| 编译超时 | 15 秒 |
+| 输出上限 | stdout + stderr 合计 1 MiB（1048576 字节），超出后终止容器并判 OLE；OLE 与 TLE 独立记录，OLE 优先于 TLE |
+| 编译超时 | 15 秒（编译错误非 Docker 环境错误时判 CE；Docker/可执行文件缺失等判 SE） |
 | 运行强制收敛 | 超时或输出超限后，若宿主 `docker run` 进程在额外 5 秒内未退出，则强制销毁进程并继续清理（`run-termination-grace-ms`） |
-| 心跳 / 恢复 | 心跳间隔 10 秒；超过 60 秒未心跳回收；恢复扫描间隔 30 秒 |
+| 心跳 / 恢复 | 心跳间隔 10 秒；超过 `stale-timeout-ms`（默认 60 秒）未心跳进入恢复，最多尝试 `max-attempts`（默认 3）次，超限判 SE；恢复扫描间隔 30 秒；孤儿判题目录超 2 小时定期清理 |
 | 编译输出上限 | 16384 字符（超出截断） |
 | 样例输出预览 | 仅样例测试点保留 stdout 预览，截断到 500 字符；隐藏用例不保存输出 |
 
@@ -136,10 +137,10 @@ DockerCodeRunner（docker run 隔离容器 + 输出/超时监控 + docker inspec
 - `--user 65534:65534`、`--ulimit nofile=256:256`：以非 root 用户运行并限制文件描述符数量；
 - `--read-only`：根文件系统只读；`--tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777` 是唯一可写目录（程序需要写临时文件时应写到 `/tmp`）；
 - 仅将本次判题目录**只读**挂载到 `/workspace:ro`；
-- `--cap-drop ALL`、`--security-opt no-new-privileges`；
+- `--cap-drop ALL`、`--security-opt no-new-privileges`、`--pull never`（缺镜像直接报 SE，不在判题中超时计时内拉取镜像）；
 - 容器名包含提交 ID 与随机 `judge_token`（`oj-run-{submissionId}-{token}-{caseNo}`）；判题结束会 `docker rm -f` 清理容器，并删除工作目录。
 
-编译容器（`DockerCommandBuilder.compileArgs`）：`--rm`、`--network none`、`--memory 512m`、`--cpus 1`、`--pids-limit 64`、`--user 65534:65534`、`--ulimit nofile=256:256`、`--read-only`、`--tmpfs /tmp:...,mode=1777`、`--cap-drop ALL`、`--security-opt no-new-privileges`，仅将同一判题目录读写挂载到 `/workspace:rw`（用于编译产物）；编译超时会 `docker kill`。判题目录在 POSIX 文件系统上会设置为可写权限，使容器内 uid 65534 能写入编译产物。Python 编译改为内存中的 `compile(...)`，不产生 `__pycache__`。
+编译容器（`DockerCommandBuilder.compileArgs`）：`--rm`、`--network none`、`--memory 512m`、`--cpus 1`、`--pids-limit 64`、`--user 65534:65534`、`--ulimit nofile=256:256`、`--read-only`、`--tmpfs /tmp:...,mode=1777`、`--cap-drop ALL`、`--security-opt no-new-privileges`，仅将同一判题目录读写挂载到 `/workspace:rw`（用于编译产物）；编译超时会 `docker kill`。判题目录在 POSIX 文件系统上编译阶段设为 `0773`、源文件设为 `0644`，编译结束后目录收紧为 `0755`、文件设为 `0644`（非 POSIX 共享挂载不修改权限）；这样容器内 uid 65534 只在编译阶段能写入编译产物。Python 编译改为内存中的 `compile(...)`，不产生 `__pycache__`。
 
 > **安全边界**：Docker 容器与宿主机共享内核，上述参数提供容器级隔离与资源限制，但不等同于虚拟机或专业沙箱。本项目未实现自定义 seccomp 策略、系统调用过滤等额外加固，仅建议在本地或私有可信环境使用，不要将判题服务直接暴露给不受信任的公网用户。
 
@@ -159,7 +160,7 @@ DockerCodeRunner（docker run 隔离容器 + 输出/超时监控 + docker inspec
 docker compose up -d mysql
 ```
 
-`docker-compose.yml` 会启动 `mysql:8.4` 容器并映射到宿主机 `33306` 端口，数据库名 `mini_oj`，root 空密码。
+`docker-compose.yml` 会启动 `mysql:8.4` 容器并映射到 `127.0.0.1:33306`（仅本机可连），数据库名 `mini_oj`，root 空密码。首次拉取镜像初始化数据目录可能需要几十秒，建议先运行 `docker compose ps` 确认状态为 `healthy`（已配健康检查）再启动应用。
 
 或者直接使用本机 MySQL 8.4（Windows 脚本）：
 
@@ -172,6 +173,15 @@ docker compose up -d mysql
 脚本会把 MySQL 数据放在仓库内 `data/mysql/`，监听 `33306`。
 
 ### 2. 启动应用
+
+首次判题前先拉取两个运行镜像（判题容器使用 `--pull never`，不会在判题过程中联网拉取）：
+
+```bash
+docker pull eclipse-temurin:17-jdk
+docker pull python:3.12-slim
+```
+
+如果无法直连 Docker Hub，可先用可用的镜像源拉取，再 `docker tag` 成上面两个镜像名。
 
 ```bash
 # Windows
@@ -210,6 +220,9 @@ BASE_URL=http://127.0.0.1:8080 bash scripts/judge-demo.sh
 | `OJ_DB_PASSWORD` | 空 | MySQL 密码 |
 | `OJ_ADMIN_PASSWORD` | `admin123` | `admin` 账号密码：首次创建时作为初始密码；已存在时若配置为非默认值且与当前密码不同则启动时更新 |
 | `OJ_JUDGE_ENABLED` | `true` | 是否启用后台判题调度器 |
+| `OJ_RATE_LIMIT_ENABLED` | `true` | 是否启用登录/注册限流（按客户端 IP，60 秒固定窗口） |
+| `OJ_LOGIN_RATE_LIMIT_PER_MINUTE` | `10` | 每个 IP 每分钟最多 POST `/login` 次数，超限返回 HTTP 429 |
+| `OJ_REGISTER_RATE_LIMIT_PER_MINUTE` | `5` | 每个 IP 每分钟最多 POST `/register` 次数，超限返回 HTTP 429 |
 | `OJ_TEST_DB_PORT` | `33306` | 测试 profile（`application-test.yml`）连接的 MySQL 端口，测试库名固定为 `mini_oj_test` |
 
 其他判题参数通过 Spring 配置项 `oj.judge.*` 覆盖（默认值见 `JudgeProperties`）：`threads=2`、`poll-interval-ms=1000`、`recovery-interval-ms=30000`、`heartbeat-interval-ms=10000`、`docker-bin=docker`、`work-dir=./data/judge`、`compile-timeout-seconds=15`、`output-limit-bytes=1048576`、`compile-output-limit-chars=16384`、`run-termination-grace-ms=5000`。例如：
@@ -239,6 +252,7 @@ OJ_TEST_DB_PORT=3306 ./mvnw test
 - 排行榜去重 AC 与排序规则（只统计公开未删除题目上的提交）；
 - 认证边界（匿名 `/api/**` 返回 401 JSON，页面跳转登录）、登录页会话过期提示、时间格式渲染；
 - 管理密码初始化和环境变量更新；
+- 登录/注册按 IP 限流（429）、并发初始化示例题、停机中断保留提交供恢复、超大测试点拒绝、无测试点题目不可恢复；
 - Docker 沙箱：命令构造测试、运行超时/输出超限与强制收敛、只读工作目录与可写 `/tmp` 的真实容器测试。
 
 真实容器测试默认跳过，需要 Docker 时显式启用：
@@ -288,7 +302,7 @@ mini-oj/
 - 不支持代码重判；修改题目测试点不会重新判定历史提交。
 - 内存使用量当前未从容器中采集，`memoryKB` 保留为 0；耗时按墙钟时间记录。
 - 仅支持 Java 17 与 Python 3 两种语言，语言时间系数均为 2.0。
-- 未实现 HTTPS、限流、验证码、审计日志等公网部署防护能力。
+- 未实现 HTTPS、验证码、审计日志等公网部署防护能力；限流仅覆盖登录/注册的按 IP 固定窗口。
 - Docker 隔离为容器级隔离，仅适合本地或私有可信环境。
 - 排行榜只统计 `USER` 角色用户，管理员不计入排名；`通过题数`、`首次 AC 时间`、`总提交数`均只统计 `is_public=1` 且未删除题目上的提交。
 - 运行容器以非 root 用户运行且 `/workspace` 只读；代码运行期间需要写文件时只能使用 `/tmp`（内存文件系统，容器结束后丢弃），不能依赖在源码目录创建文件。

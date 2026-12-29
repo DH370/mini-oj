@@ -14,6 +14,10 @@ spring:
       mode: always
       encoding: UTF-8
       schema-locations: classpath:schema.sql
+  task:
+    scheduling:
+      pool:
+        size: 2
 
 mybatis-plus:
   configuration:
@@ -24,4 +28,10 @@ mybatis-plus:
 oj:
   judge:
     enabled: ${OJ_JUDGE_ENABLED:true}
+    stale-timeout-ms: ${OJ_JUDGE_STALE_TIMEOUT_MS:60000}
+    max-attempts: ${OJ_JUDGE_MAX_ATTEMPTS:3}
   admin-password: ${OJ_ADMIN_PASSWORD:admin123}
+  rate-limit:
+    enabled: ${OJ_RATE_LIMIT_ENABLED:true}
+    login-per-minute: ${OJ_LOGIN_RATE_LIMIT_PER_MINUTE:10}
+    register-per-minute: ${OJ_REGISTER_RATE_LIMIT_PER_MINUTE:5}

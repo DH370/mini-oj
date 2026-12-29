@@ -21,6 +21,7 @@
 </nav>
 <main class="container">
     <h1>我的提交</h1>
+    <p class="table-muted">按提交时间倒序显示最近 200 条提交。</p>
     <p class="table-muted" th:if="${#lists.isEmpty(submissions)}">还没有提交记录。</p>
     <table th:unless="${#lists.isEmpty(submissions)}">
         <thead>

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS submissions (
     compile_output TEXT NULL,
     judge_token VARCHAR(36) NULL,
     judge_heartbeat_at DATETIME(3) NULL,
+    attempt_count INT NOT NULL DEFAULT 0,
     started_at DATETIME(3) NULL,
     finished_at DATETIME(3) NULL,
     created_at DATETIME(3) NOT NULL,
@@ -85,3 +86,9 @@ SET @tc_order_uk_ddl = IF(
 PREPARE tc_order_uk_stmt FROM @tc_order_uk_ddl;
 EXECUTE tc_order_uk_stmt;
 DEALLOCATE PREPARE tc_order_uk_stmt;
+
+SET @sub_attempt_col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'submissions' AND COLUMN_NAME = 'attempt_count');
+SET @sub_attempt_ddl = IF(@sub_attempt_col_exists = 0, 'ALTER TABLE submissions ADD COLUMN attempt_count INT NOT NULL DEFAULT 0 AFTER judge_heartbeat_at', 'SELECT 1');
+PREPARE sub_attempt_stmt FROM @sub_attempt_ddl;
+EXECUTE sub_attempt_stmt;
+DEALLOCATE PREPARE sub_attempt_stmt;

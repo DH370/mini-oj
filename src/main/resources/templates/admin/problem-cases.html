@@ -44,11 +44,11 @@
             <div></div>
             <div>
                 <label for="timeLimitMs">时间限制（ms）</label>
-                <input id="timeLimitMs" type="number" th:field="*{timeLimitMs}" min="100" max="10000" required>
+                <input id="timeLimitMs" type="number" th:field="*{timeLimitMs}" min="500" max="10000" required>
             </div>
             <div>
                 <label for="memoryLimitMb">内存限制（MB）</label>
-                <input id="memoryLimitMb" type="number" th:field="*{memoryLimitMb}" min="64" max="1024" required>
+                <input id="memoryLimitMb" type="number" th:field="*{memoryLimitMb}" min="128" max="1024" required>
             </div>
         </div>
         <label><input type="checkbox" th:field="*{isPublic}"> 公开（未公开的题目仅管理员可见）</label>

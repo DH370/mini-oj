@@ -40,9 +40,17 @@ class VerdictDeciderTest {
 
     @Test
     void javaOutOfMemoryErrorOnStderrIsMemoryLimitExceeded() {
-        assertThat(VerdictDecider.decide(Termination.COMPLETED, false, 0,
+        assertThat(VerdictDecider.decide(Termination.COMPLETED, false, 1,
                 "java.lang.OutOfMemoryError: Java heap space", false, false))
                 .isEqualTo(Verdict.MLE);
+    }
+
+    @Test
+    void stderrMemoryKeywordsWithZeroExitCodeAreNotMle() {
+        assertThat(VerdictDecider.decide(Termination.COMPLETED, false, 0,
+                "OutOfMemoryError", true, false)).isEqualTo(Verdict.AC);
+        assertThat(VerdictDecider.decide(Termination.COMPLETED, false, 0,
+                "MemoryError", false, false)).isEqualTo(Verdict.WA);
     }
 
     @Test

@@ -84,6 +84,8 @@ public final class DockerCommandBuilder {
     }
 
     private static void addIsolation(List<String> args) {
+        args.add("--pull");
+        args.add("never");
         args.add("--user");
         args.add("65534:65534");
         args.add("--ulimit");

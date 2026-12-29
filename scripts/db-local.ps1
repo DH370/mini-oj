@@ -44,11 +44,27 @@ if (-not (Test-Path $binDir)) {
 }
 
 if ($Action -eq 'stop') {
-    if (Test-DbAlive) {
+    $ownedPid = $null
+    if (Test-Path $pidFile) {
+        $rawPid = (Get-Content -LiteralPath $pidFile -Raw).Trim()
+        if ($rawPid -match '^\d+$') { $ownedPid = [int]$rawPid }
+    }
+    $ownedRunning = $false
+    if ($null -ne $ownedPid) {
+        $proc = Get-Process -Id $ownedPid -ErrorAction SilentlyContinue
+        if ($null -ne $proc -and $proc.ProcessName -eq 'mysqld') {
+            $procPath = $null
+            try { $procPath = $proc.Path } catch { $procPath = $null }
+            if ($null -eq $procPath -or $procPath -eq $mysqld) {
+                $ownedRunning = $true
+            }
+        }
+    }
+    if ($ownedRunning) {
         $null = Invoke-Captured $mysqladmin @('--protocol=tcp', '-h', '127.0.0.1', '-P', "$port", '-u', 'root', 'shutdown')
-        Write-Host "MySQL on port $port stopped"
+        Write-Host "Script-managed MySQL on port $port stopped"
     } else {
-        Write-Host "MySQL on port $port is not running"
+        Write-Host "Port $port is not occupied by a script-managed MySQL instance (checked PID file and process path); nothing was stopped"
     }
     return
 }

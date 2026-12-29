@@ -71,16 +71,24 @@ public class SubmissionService {
     }
 
     public List<Submission> listForSubmissionForm(long userId, long problemId) {
-        return submissionMapper.selectList(new LambdaQueryWrapper<Submission>()
+        return submissionMapper.selectList(summaryWrapper()
                 .eq(Submission::getProblemId, problemId)
                 .eq(Submission::getUserId, userId)
-                .orderByDesc(Submission::getId));
+                .orderByDesc(Submission::getId)
+                .last("LIMIT 200"));
     }
 
     public List<Submission> listMine(long userId) {
-        return submissionMapper.selectList(new LambdaQueryWrapper<Submission>()
+        return submissionMapper.selectList(summaryWrapper()
                 .eq(Submission::getUserId, userId)
-                .orderByDesc(Submission::getId));
+                .orderByDesc(Submission::getId)
+                .last("LIMIT 200"));
+    }
+
+    private LambdaQueryWrapper<Submission> summaryWrapper() {
+        return new LambdaQueryWrapper<Submission>()
+                .select(Submission::getId, Submission::getProblemId, Submission::getLanguage,
+                        Submission::getStatus, Submission::getResult, Submission::getCreatedAt);
     }
 
     public Submission requireVisible(long submissionId, long requesterId, boolean requesterIsAdmin) {

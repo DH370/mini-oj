@@ -10,7 +10,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -85,6 +87,69 @@ class DockerCodeRunnerTest {
         assertThat(elapsedMs).isLessThan(5000L);
     }
 
+    @Test
+    @Timeout(10)
+    void oleWinsEvenWhenTimeoutTriggeredFirst(@TempDir Path tempDir) {
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(tempDir.toString());
+        props.setOutputLimitBytes(100);
+        props.setRunTerminationGraceMs(400);
+
+        FakeProcess slowStdoutHanging = new FakeProcess(true, 137, "x".repeat(1000), "", 180);
+        DockerCodeRunner.ProcessStarter starter = (command, redirectErrorStream) -> {
+            if (command.contains("run")) {
+                return slowStdoutHanging;
+            }
+            if (command.contains("inspect")) {
+                return new FakeProcess(false, 0, "false|137\n", "");
+            }
+            return new FakeProcess(false, 0, "", "");
+        };
+
+        DockerCodeRunner runner = new DockerCodeRunner(props, starter);
+        CaseRunResult result = runner.run(1L, "tok", Language.JAVA, 20, 256, 1, "");
+
+        assertThat(result.termination()).isEqualTo(Termination.OUTPUT_LIMIT);
+    }
+
+    @Test
+    void compileExecutableNotFoundIsDockerError(@TempDir Path tempDir) {
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(tempDir.toString());
+        DockerCodeRunner.ProcessStarter starter = (command, redirectErrorStream) ->
+                new FakeProcess(false, 127, "", "docker: Error response from daemon: executable file not found in $PATH\n");
+
+        CompileResult result = new DockerCodeRunner(props, starter)
+                .compile(1L, "tok", Language.PYTHON, "print(1)");
+
+        assertThat(result.success()).isFalse();
+        assertThat(result.dockerError()).isTrue();
+    }
+
+    @Test
+    void cleanupRemovesOnlyOldAttemptDirs(@TempDir Path tempDir) throws Exception {
+        Path root = tempDir.resolve("judge-work");
+        Path oldAttempt = root.resolve("1-550e8400e29b41d4a716446655440000");
+        Path freshAttempt = root.resolve("2-550e8400e29b41d4a716446655440001");
+        Path unrelated = root.resolve("keep-me");
+        Files.createDirectories(oldAttempt);
+        Files.createDirectories(freshAttempt);
+        Files.createDirectories(unrelated);
+        Files.writeString(oldAttempt.resolve("Main.java"), "class Main {}");
+        long now = System.currentTimeMillis();
+        Files.setLastModifiedTime(oldAttempt, FileTime.fromMillis(now - 3L * 3600 * 1000));
+        Files.setLastModifiedTime(freshAttempt, FileTime.fromMillis(now));
+        Files.setLastModifiedTime(unrelated, FileTime.fromMillis(now - 3L * 3600 * 1000));
+
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(root.toString());
+        new DockerCodeRunner(props).cleanupWorkDirsOlderThan(now - 2L * 3600 * 1000);
+
+        assertThat(Files.exists(oldAttempt)).isFalse();
+        assertThat(Files.exists(freshAttempt)).isTrue();
+        assertThat(Files.exists(unrelated)).isTrue();
+    }
+
     private static final class FakeProcess extends Process {
 
         private final InputStream stdin;
@@ -94,13 +159,33 @@ class DockerCodeRunnerTest {
         private final CountDownLatch done = new CountDownLatch(1);
         private final int exitCode;
         private volatile boolean alive;
+        private boolean firstReadPending;
 
         private FakeProcess(boolean alive, int exitCode, String stdout, String stderr) {
+            this(alive, exitCode, stdout, stderr, 0);
+        }
+
+        private FakeProcess(boolean alive, int exitCode, String stdout, String stderr, long stdoutDelayMs) {
             this.alive = alive;
             this.exitCode = exitCode;
             this.stdin = new ByteArrayInputStream(new byte[0]);
-            this.stdout = new ByteArrayInputStream(stdout.getBytes(StandardCharsets.UTF_8));
             this.stderr = new ByteArrayInputStream(stderr.getBytes(StandardCharsets.UTF_8));
+            this.firstReadPending = stdoutDelayMs > 0;
+            InputStream rawOut = new ByteArrayInputStream(stdout.getBytes(StandardCharsets.UTF_8));
+            this.stdout = new java.io.FilterInputStream(rawOut) {
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    if (firstReadPending) {
+                        firstReadPending = false;
+                        try {
+                            Thread.sleep(180);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    return super.read(b, off, len);
+                }
+            };
             if (!alive) {
                 done.countDown();
             }
