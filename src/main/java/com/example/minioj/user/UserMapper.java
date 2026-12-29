@@ -10,4 +10,7 @@ public interface UserMapper extends BaseMapper<User> {
 
     @Select("SELECT * FROM users WHERE username = #{username}")
     User findByUsername(@Param("username") String username);
+
+    @Select("SELECT id FROM users WHERE username = #{username} FOR UPDATE")
+    Long lockIdByUsername(@Param("username") String username);
 }

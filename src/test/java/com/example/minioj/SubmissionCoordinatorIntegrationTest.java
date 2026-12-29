@@ -361,4 +361,66 @@ class SubmissionCoordinatorIntegrationTest {
         }
         assertThat(tokens).hasSize(20);
     }
+
+    @Test
+    void nullHeartbeatJudgingRowsAreRecoveredOrMarkedSe() {
+        long userId = createUser();
+        long problemId = createProblem();
+        Submission stalePending = seedSubmission(userId, problemId);
+        Submission exhausted = seedSubmission(userId, problemId);
+        String token1 = coordinator.claimNext().orElseThrow().token();
+        String token2 = coordinator.claimNext().orElseThrow().token();
+        assertThat(token1).isNotBlank();
+        assertThat(token2).isNotBlank();
+
+        jdbc.update("UPDATE submissions SET judge_heartbeat_at = NULL WHERE id = ?", stalePending.getId());
+        jdbc.update("UPDATE submissions SET judge_heartbeat_at = NULL, attempt_count = 5 WHERE id = ?", exhausted.getId());
+
+        coordinator.recoverStale();
+
+        assertThat(row(stalePending.getId()).get("status")).isEqualTo("PENDING");
+        Map<String, Object> failedRow = row(exhausted.getId());
+        assertThat(failedRow.get("status")).isEqualTo("FINISHED");
+        assertThat(failedRow.get("result")).isEqualTo("SE");
+    }
+
+    @Test
+    @Timeout(20)
+    void concurrentCompleteWithSameTokenOnlyInsertsCasesOnce() throws Exception {
+        long userId = createUser();
+        long problemId = createProblem();
+        Submission s = seedSubmission(userId, problemId);
+        Claim claim = coordinator.claimNext().orElseThrow();
+        assertThat(claim.submissionId()).isEqualTo(s.getId());
+
+        SubmissionCompletion completion = new SubmissionCompletion(
+                Verdict.AC, 2, 2, 20, 512, "",
+                List.of(submissionCase(1, "AC", 10, 256, "3"), submissionCase(2, "AC", 10, 256, "5")));
+
+        CountDownLatch go = new CountDownLatch(1);
+        ConcurrentLinkedQueue<Boolean> outcomes = new ConcurrentLinkedQueue<>();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 2; i++) {
+                pool.submit(() -> {
+                    try {
+                        go.await();
+                        outcomes.add(coordinator.complete(claim.submissionId(), claim.token(), completion));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            }
+            go.countDown();
+            pool.shutdown();
+            assertThat(pool.awaitTermination(15, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(outcomes).hasSize(2);
+        assertThat(outcomes.stream().filter(Boolean::booleanValue).count()).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM submission_cases WHERE submission_id = ?",
+                Integer.class, s.getId())).isEqualTo(2);
+    }
 }

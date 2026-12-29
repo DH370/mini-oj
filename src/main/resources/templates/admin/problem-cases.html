@@ -65,7 +65,7 @@
         <div class="card" th:each="tc : ${cases}">
             <form method="post"
                   th:action="@{/admin/problems/{pid}/cases/{cid}(pid=${problem.id}, cid=${tc.id})}">
-                <div class="hint" th:text="|测试点 #${tc.id}（顺序号 ${tc.orderNo}）|">测试点</div>
+                <div class="hint" th:text="|测试点 #${tc.id}（顺序号 ${tc.orderNo}；提交详情中的用例号按顺序号升序从 1 连续编号）|">测试点</div>
                 <div class="grid-2">
                     <div>
                         <label>输入</label>

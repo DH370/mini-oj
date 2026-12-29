@@ -1,5 +1,8 @@
 server:
   port: ${OJ_PORT:8080}
+  tomcat:
+    max-http-form-post-size: ${OJ_TOMCAT_MAX_POST_SIZE:25MB}
+    max-swallow-size: ${OJ_TOMCAT_MAX_SWALLOW_SIZE:25MB}
 
 spring:
   application:
@@ -30,6 +33,8 @@ oj:
     enabled: ${OJ_JUDGE_ENABLED:true}
     stale-timeout-ms: ${OJ_JUDGE_STALE_TIMEOUT_MS:60000}
     max-attempts: ${OJ_JUDGE_MAX_ATTEMPTS:3}
+    submission-rate-per-minute: ${OJ_JUDGE_SUBMISSION_RATE_PER_MINUTE:60}
+    max-queued-per-user: ${OJ_JUDGE_MAX_QUEUED_PER_USER:50}
   admin-password: ${OJ_ADMIN_PASSWORD:admin123}
   rate-limit:
     enabled: ${OJ_RATE_LIMIT_ENABLED:true}

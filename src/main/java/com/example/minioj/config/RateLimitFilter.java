@@ -4,32 +4,44 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Per-instance login/register rate limiter. Added to the Spring Security chain AFTER CsrfFilter
+ * (servlet container auto-registration is disabled in SecurityConfig) so CSRF-rejected POSTs do not
+ * consume login quota. When deployed behind a reverse proxy, enable server.forward-headers-strategy
+ * and block direct access to the app port so getRemoteAddr() reflects real client IPs.
+ */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class RateLimitFilter extends OncePerRequestFilter {
-
-    private static final long WINDOW_MS = 60_000L;
 
     private final boolean enabled;
     private final int loginPerMinute;
     private final int registerPerMinute;
+    private final long windowMs;
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
+    private final AtomicLong accessCounter = new AtomicLong();
 
+    public RateLimitFilter(boolean enabled, int loginPerMinute, int registerPerMinute) {
+        this(enabled, loginPerMinute, registerPerMinute, 60_000L);
+    }
+
+    @Autowired
     public RateLimitFilter(@Value("${oj.rate-limit.enabled:true}") boolean enabled,
                            @Value("${oj.rate-limit.login-per-minute:10}") int loginPerMinute,
-                           @Value("${oj.rate-limit.register-per-minute:5}") int registerPerMinute) {
+                           @Value("${oj.rate-limit.register-per-minute:5}") int registerPerMinute,
+                           @Value("${oj.rate-limit.window-ms:60000}") long windowMs) {
         this.enabled = enabled;
         this.loginPerMinute = loginPerMinute;
         this.registerPerMinute = registerPerMinute;
+        this.windowMs = Math.max(50L, windowMs);
     }
 
     @Override
@@ -39,7 +51,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
-        String path = request.getRequestURI();
+        String path = pathWithoutContext(request);
         int limit;
         if ("/login".equals(path)) {
             limit = loginPerMinute;
@@ -59,11 +71,23 @@ public class RateLimitFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
+    private String pathWithoutContext(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        String ctx = request.getContextPath();
+        if (ctx != null && !ctx.isEmpty() && uri.startsWith(ctx)) {
+            return uri.substring(ctx.length());
+        }
+        return uri;
+    }
+
     private boolean allow(String key, int limit) {
         long now = System.currentTimeMillis();
+        if (accessCounter.incrementAndGet() % 256 == 0) {
+            windows.entrySet().removeIf(e -> now - e.getValue().startMs >= windowMs);
+        }
         Window window = windows.computeIfAbsent(key, k -> new Window(now));
         synchronized (window) {
-            if (now - window.startMs >= WINDOW_MS) {
+            if (now - window.startMs >= windowMs) {
                 window.startMs = now;
                 window.count = 0;
             }

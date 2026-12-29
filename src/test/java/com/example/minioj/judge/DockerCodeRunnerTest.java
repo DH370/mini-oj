@@ -150,6 +150,158 @@ class DockerCodeRunnerTest {
         assertThat(Files.exists(unrelated)).isTrue();
     }
 
+    @Test
+    @Timeout(10)
+    void timeoutFlagDoesNotOverwriteCleanZeroExitWithinGrace(@TempDir Path tempDir) {
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(tempDir.toString());
+        props.setRunTerminationGraceMs(3000);
+
+        // allowedMs = 40 * 2 = 80ms; container exits 0 at ~160ms, before watchdog retries kill again.
+        FakeProcess exitsCleanlyAfterTimeoutTick = new FakeProcess(160, 0, "3\n", "");
+        DockerCodeRunner.ProcessStarter starter = (command, redirectErrorStream) -> {
+            if (command.contains("run")) {
+                return exitsCleanlyAfterTimeoutTick;
+            }
+            if (command.contains("inspect")) {
+                return new FakeProcess(false, 0, "false|0\n", "");
+            }
+            return new FakeProcess(false, 0, "", "");
+        };
+
+        CaseRunResult result = new DockerCodeRunner(props, starter)
+                .run(1L, "tok", Language.JAVA, 40, 256, 1, "1 2\n");
+
+        assertThat(result.termination()).isEqualTo(Termination.COMPLETED);
+        assertThat(result.exitCode()).isZero();
+        assertThat(result.dockerError()).isFalse();
+    }
+
+    @Test
+    @Timeout(10)
+    void runInfraDockerErrorIsDockerErrorWhileUserExit127IsNot(@TempDir Path tempDir) {
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(tempDir.toString());
+
+        DockerCodeRunner.ProcessStarter infraStarter = (command, redirectErrorStream) -> {
+            if (command.contains("run")) {
+                return new FakeProcess(false, 127, "", "docker: Error response from daemon: OCI runtime create failed\n");
+            }
+            if (command.contains("inspect")) {
+                return new FakeProcess(false, 0, "false|127\n", "");
+            }
+            return new FakeProcess(false, 0, "", "");
+        };
+        CaseRunResult infra = new DockerCodeRunner(props, infraStarter)
+                .run(1L, "t1", Language.PYTHON, 1000, 256, 1, "");
+        assertThat(infra.dockerError()).isTrue();
+        assertThat(infra.exitCode()).isEqualTo(127);
+
+        DockerCodeRunner.ProcessStarter userStarter = (command, redirectErrorStream) -> {
+            if (command.contains("run")) {
+                return new FakeProcess(false, 127, "", "sh: 1: mycmd: not found\n");
+            }
+            if (command.contains("inspect")) {
+                return new FakeProcess(false, 0, "false|127\n", "");
+            }
+            return new FakeProcess(false, 0, "", "");
+        };
+        CaseRunResult userErr = new DockerCodeRunner(props, userStarter)
+                .run(1L, "t2", Language.PYTHON, 1000, 256, 1, "");
+        assertThat(userErr.dockerError()).isFalse();
+        assertThat(VerdictDecider.decide(userErr.termination(), userErr.oomKilled(), userErr.exitCode(),
+                userErr.stderr(), false, userErr.dockerError())).isEqualTo(Verdict.RE);
+    }
+
+    @Test
+    @Timeout(15)
+    void interruptedRunKeepsCleanFlagDuringCleanupAndRestoresBeforeReturn(@TempDir Path tempDir) throws Exception {
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(tempDir.toString());
+
+        FakeProcess hanging = new FakeProcess(true, 137, "", "");
+        AtomicInteger inspectAndRmCount = new AtomicInteger();
+        DockerCodeRunner.ProcessStarter starter = (command, redirectErrorStream) -> {
+            if (command.contains("run")) {
+                return hanging;
+            }
+            if (command.contains("inspect")) {
+                FakeProcess p = new FakeProcess(false, 0, "false|137\n", "");
+                p.beforeTimedWait = () -> {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new IllegalStateException("interrupt flag set before inspect");
+                    }
+                };
+                inspectAndRmCount.incrementAndGet();
+                return p;
+            }
+            FakeProcess p = new FakeProcess(false, 0, "", "");
+            if (command.contains("rm")) {
+                p.beforeTimedWait = () -> {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new IllegalStateException("interrupt flag set before rm");
+                    }
+                };
+                inspectAndRmCount.incrementAndGet();
+            }
+            return p;
+        };
+
+        DockerCodeRunner runner = new DockerCodeRunner(props, starter);
+        java.util.concurrent.atomic.AtomicReference<CaseRunResult> ref = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Throwable> errorRef = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean flagAfterRun = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread worker = new Thread(() -> {
+            try {
+                ref.set(runner.run(1L, "tok-int", Language.PYTHON, 1000, 256, 1, ""));
+            } catch (Throwable t) {
+                errorRef.set(t);
+            } finally {
+                flagAfterRun.set(Thread.currentThread().isInterrupted());
+            }
+        });
+        worker.start();
+        Thread.sleep(150);
+        worker.interrupt();
+        worker.join(8000);
+
+        assertThat(worker.isAlive()).isFalse();
+        assertThat(errorRef.get()).isNull();
+        assertThat(ref.get()).isNotNull();
+        assertThat(ref.get().dockerError()).isTrue();
+        assertThat(flagAfterRun.get()).isTrue();
+        assertThat(inspectAndRmCount.get()).isGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    @Timeout(10)
+    void compileTimeoutRemovesCompileContainer(@TempDir Path tempDir) {
+        JudgeProperties props = new JudgeProperties();
+        props.setWorkDir(tempDir.toString());
+        props.setCompileTimeoutSeconds(1);
+
+        FakeProcess hanging = new FakeProcess(true, 1, "", "");
+        hanging.immediateTimeout = true;
+        java.util.concurrent.atomic.AtomicBoolean compileRmCalled = new java.util.concurrent.atomic.AtomicBoolean();
+        DockerCodeRunner.ProcessStarter starter = (command, redirectErrorStream) -> {
+            if (command.contains("run")) {
+                return hanging;
+            }
+            if (command.contains("kill") || command.contains("rm")) {
+                if (command.contains("rm")) {
+                    compileRmCalled.set(true);
+                }
+                hanging.alive = false;
+            }
+            return new FakeProcess(false, 0, "", "");
+        };
+
+        CompileResult result = new DockerCodeRunner(props, starter)
+                .compile(7L, "tokc", Language.PYTHON, "x=1");
+        assertThat(result.success()).isFalse();
+        assertThat(compileRmCalled.get()).isTrue();
+    }
+
     private static final class FakeProcess extends Process {
 
         private final InputStream stdin;
@@ -160,9 +312,25 @@ class DockerCodeRunnerTest {
         private final int exitCode;
         private volatile boolean alive;
         private boolean firstReadPending;
+        private volatile Runnable beforeTimedWait;
+        private boolean immediateTimeout;
 
         private FakeProcess(boolean alive, int exitCode, String stdout, String stderr) {
             this(alive, exitCode, stdout, stderr, 0);
+        }
+
+        private FakeProcess(long exitAfterMs, int exitCode, String stdout, String stderr) {
+            this(true, exitCode, stdout, stderr, 0);
+            Thread t = new Thread(() -> {
+                try {
+                    Thread.sleep(exitAfterMs);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                terminate();
+            });
+            t.setDaemon(true);
+            t.start();
         }
 
         private FakeProcess(boolean alive, int exitCode, String stdout, String stderr, long stdoutDelayMs) {
@@ -214,6 +382,12 @@ class DockerCodeRunnerTest {
 
         @Override
         public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            if (beforeTimedWait != null) {
+                beforeTimedWait.run();
+            }
+            if (immediateTimeout) {
+                return false;
+            }
             return done.await(timeout, unit);
         }
 

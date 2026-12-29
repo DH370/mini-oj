@@ -23,13 +23,16 @@ public class SubmissionService {
     private final SubmissionMapper submissionMapper;
     private final SubmissionCaseMapper submissionCaseMapper;
     private final ProblemMapper problemMapper;
+    private final SubmissionQuotaGuard quotaGuard;
 
     public SubmissionService(SubmissionMapper submissionMapper,
                              SubmissionCaseMapper submissionCaseMapper,
-                             ProblemMapper problemMapper) {
+                             ProblemMapper problemMapper,
+                             SubmissionQuotaGuard quotaGuard) {
         this.submissionMapper = submissionMapper;
         this.submissionCaseMapper = submissionCaseMapper;
         this.problemMapper = problemMapper;
+        this.quotaGuard = quotaGuard;
     }
 
     public Submission createSubmission(long userId, CreateSubmissionRequest req) {
@@ -53,6 +56,8 @@ public class SubmissionService {
                 || Boolean.TRUE.equals(problem.getIsDeleted())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "题目不存在");
         }
+
+        quotaGuard.check(userId, () -> submissionMapper.countActiveByUser(userId));
 
         Submission submission = new Submission();
         submission.setProblemId(req.problemId());

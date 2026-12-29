@@ -31,8 +31,12 @@ jobs:
           cache: maven
       - name: Make Maven wrapper executable
         run: chmod +x mvnw
+      - name: Pull judge images for Docker IT
+        run: |
+          docker pull eclipse-temurin:17-jdk
+          docker pull python:3.12-slim
       - name: Run tests
-        run: ./mvnw -B test
+        run: ./mvnw -B "-Doj.docker.it=true" test
 
   judge-e2e:
     needs: test

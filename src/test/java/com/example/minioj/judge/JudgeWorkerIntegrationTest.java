@@ -60,6 +60,8 @@ class JudgeWorkerIntegrationTest {
     private SubmissionMapper submissionMapper;
     @Autowired
     private SubmissionCoordinator coordinator;
+    @Autowired
+    private JudgeProperties judgeProperties;
 
     private long userId;
     private long problemId;
@@ -143,6 +145,32 @@ class JudgeWorkerIntegrationTest {
     private int caseCount(long id) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM submission_cases WHERE submission_id = ?", Integer.class, id);
         return n == null ? 0 : n;
+    }
+
+    @Test
+    void heartbeatRejectionAbortsRemainingCasesWithoutResultWrite() throws Exception {
+        long originalInterval = judgeProperties.getHeartbeatIntervalMs();
+        judgeProperties.setHeartbeatIntervalMs(40);
+        try {
+            Claim claim = coordinator.claimNext().orElseThrow();
+            submissionId = claim.submissionId();
+            when(codeRunner.compile(anyLong(), anyString(), any(Language.class), anyString()))
+                    .thenReturn(new CompileResult(true, false, ""));
+            when(codeRunner.run(anyLong(), anyString(), any(Language.class), anyInt(), anyInt(), anyInt(), anyString()))
+                    .thenAnswer(inv -> {
+                        jdbc.update("UPDATE submissions SET judge_token = 'other-worker-token' WHERE id = ?", submissionId);
+                        Thread.sleep(250);
+                        return runResult("3", 20, 100);
+                    });
+
+            worker.judge(claim);
+
+            verify(codeRunner, times(1)).run(anyLong(), anyString(), any(Language.class), anyInt(), anyInt(), anyInt(), anyString());
+            assertThat(row(submissionId).get("status")).isEqualTo("JUDGING");
+            assertThat(caseCount(submissionId)).isZero();
+        } finally {
+            judgeProperties.setHeartbeatIntervalMs(originalInterval);
+        }
     }
 
     @Test

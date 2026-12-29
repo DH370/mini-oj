@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     INDEX idx_sub_status_id (status, id),
     INDEX idx_sub_problem_created (problem_id, created_at),
     INDEX idx_sub_user_created (user_id, created_at),
+    INDEX idx_sub_user_id (user_id, id),
+    INDEX idx_sub_problem_user_id (problem_id, user_id, id),
     CONSTRAINT fk_sub_problem FOREIGN KEY (problem_id) REFERENCES problems(id),
     CONSTRAINT fk_sub_user FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -66,29 +68,9 @@ CREATE TABLE IF NOT EXISTS submission_cases (
     memory_kb INT NOT NULL DEFAULT 0,
     output_preview VARCHAR(500) NULL,
     INDEX idx_sc_submission (submission_id),
+    UNIQUE KEY uk_sc_sub_case (submission_id, case_no),
     CONSTRAINT fk_sc_submission FOREIGN KEY (submission_id) REFERENCES submissions(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Existing databases created before this constraint was added still need it:
--- CREATE TABLE IF NOT EXISTS does not alter an already existing table.
-SET @tc_order_uk_exists = (
-    SELECT COUNT(*)
-    FROM information_schema.statistics
-    WHERE table_schema = DATABASE()
-      AND table_name = 'test_cases'
-      AND index_name = 'uk_tc_problem_order'
-);
-SET @tc_order_uk_ddl = IF(
-    @tc_order_uk_exists = 0,
-    'ALTER TABLE test_cases ADD UNIQUE KEY uk_tc_problem_order (problem_id, order_no)',
-    'SELECT 1'
-);
-PREPARE tc_order_uk_stmt FROM @tc_order_uk_ddl;
-EXECUTE tc_order_uk_stmt;
-DEALLOCATE PREPARE tc_order_uk_stmt;
-
-SET @sub_attempt_col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'submissions' AND COLUMN_NAME = 'attempt_count');
-SET @sub_attempt_ddl = IF(@sub_attempt_col_exists = 0, 'ALTER TABLE submissions ADD COLUMN attempt_count INT NOT NULL DEFAULT 0 AFTER judge_heartbeat_at', 'SELECT 1');
-PREPARE sub_attempt_stmt FROM @sub_attempt_ddl;
-EXECUTE sub_attempt_stmt;
-DEALLOCATE PREPARE sub_attempt_stmt;
+-- Existing databases created before these columns/indexes were added are migrated
+-- by SchemaMigration (ApplicationRunner, @Order HIGHEST_PRECEDENCE) before seed data runs.

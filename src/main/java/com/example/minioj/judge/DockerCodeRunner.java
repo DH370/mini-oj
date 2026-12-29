@@ -85,45 +85,54 @@ public class DockerCodeRunner implements CodeRunner {
         Thread outReader = pumpText(process.getInputStream(), output);
         Thread errReader = pumpText(process.getErrorStream(), output);
 
-        boolean finished;
-        boolean timedOut = false;
+        boolean interrupted = false;
         try {
-            finished = process.waitFor(props.getCompileTimeoutSeconds(), TimeUnit.SECONDS);
-            if (!finished) {
-                timedOut = true;
-                killContainer(containerName);
-                process.waitFor(5, TimeUnit.SECONDS);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            killContainer(containerName);
-            process.destroyForcibly();
-            return new CompileResult(false, true, "编译被中断");
-        }
-
-        joinQuietly(outReader, 3000);
-        joinQuietly(errReader, 3000);
-        if (!finished) {
-            process.destroyForcibly();
-        }
-
-        int exitCode = -1;
-        if (finished) {
+            boolean finished;
+            boolean timedOut = false;
             try {
-                exitCode = process.exitValue();
-            } catch (IllegalThreadStateException ignored) {
-                exitCode = -1;
+                finished = process.waitFor(props.getCompileTimeoutSeconds(), TimeUnit.SECONDS);
+                if (!finished) {
+                    timedOut = true;
+                    killContainer(containerName);
+                    process.waitFor(5, TimeUnit.SECONDS);
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+                killContainer(containerName);
+                process.destroyForcibly();
+                return new CompileResult(false, true, "编译被中断");
+            }
+
+            long joinMs = timedOut ? 1000 : 3000;
+            joinQuietly(outReader, joinMs);
+            joinQuietly(errReader, joinMs);
+            if (!finished) {
+                process.destroyForcibly();
+            }
+
+            int exitCode = -1;
+            if (finished) {
+                try {
+                    exitCode = process.exitValue();
+                } catch (IllegalThreadStateException ignored) {
+                    exitCode = -1;
+                }
+            }
+
+            String text = output.text();
+            if (timedOut && text.isEmpty()) {
+                text = "编译超时";
+            }
+            boolean dockerError = (exitCode == 125 || exitCode == 127) && looksLikeDockerError(text);
+            boolean success = finished && !dockerError && exitCode == 0;
+            sealContainerAccess(attemptDir);
+            return new CompileResult(success, dockerError, text);
+        } finally {
+            removeContainer(containerName);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
-
-        String text = output.text();
-        if (timedOut && text.isEmpty()) {
-            text = "编译超时";
-        }
-        boolean dockerError = (exitCode == 125 || exitCode == 127) && looksLikeDockerError(text);
-        boolean success = finished && !dockerError && exitCode == 0;
-        sealContainerAccess(attemptDir);
-        return new CompileResult(success, dockerError, text);
     }
 
     @Override
@@ -252,8 +261,9 @@ public class DockerCodeRunner implements CodeRunner {
 
         boolean interrupted = false;
         try {
+            boolean finished = false;
             try {
-                boolean finished = process.waitFor(maxWaitMs, TimeUnit.MILLISECONDS);
+                finished = process.waitFor(maxWaitMs, TimeUnit.MILLISECONDS);
                 if (!finished) {
                     if (!oleTriggered.get()) {
                         timeoutTriggered.set(true);
@@ -264,7 +274,6 @@ public class DockerCodeRunner implements CodeRunner {
                 }
             } catch (InterruptedException e) {
                 interrupted = true;
-                Thread.currentThread().interrupt();
                 requestKill.run();
                 process.destroyForcibly();
             }
@@ -277,7 +286,6 @@ public class DockerCodeRunner implements CodeRunner {
             joinQuietly(stdinWriter, 2000);
 
             InspectResult inspected = inspect(containerName);
-            boolean dockerError = interrupted || inspected == null;
             boolean oomKilled = inspected != null && inspected.oomKilled();
             int exitCode = inspected != null ? inspected.exitCode() : -1;
 
@@ -286,14 +294,22 @@ public class DockerCodeRunner implements CodeRunner {
             if (sawOom.get() && !stderrText.contains("OutOfMemoryError") && !stderrText.contains("MemoryError")) {
                 stderrText = stderrText + "\nOutOfMemoryError";
             }
+            boolean dockerError = interrupted || inspected == null
+                    || isRunInfraDockerError(exitCode, stderrText);
+            // A clean exit 0 proves the container terminated naturally (watchdog kill is SIGKILL -> non-zero exit).
+            boolean effectiveTimeout = timeoutTriggered.get()
+                    && !(finished && inspected != null && !oomKilled && exitCode == 0);
             Termination termination = oleTriggered.get() ? Termination.OUTPUT_LIMIT
-                    : timeoutTriggered.get() ? Termination.TIMEOUT : Termination.COMPLETED;
+                    : effectiveTimeout ? Termination.TIMEOUT : Termination.COMPLETED;
             return new CaseRunResult(termination, oomKilled, exitCode, stdoutText, stderrText,
                     elapsedMs, 0L, dockerError);
         } finally {
             timeoutFuture.cancel(false);
             watchdog.shutdownNow();
             removeContainer(containerName);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -397,6 +413,14 @@ public class DockerCodeRunner implements CodeRunner {
         t.setDaemon(true);
         t.start();
         return t;
+    }
+
+    private boolean isRunInfraDockerError(int exitCode, String stderr) {
+        if (exitCode != 125 && exitCode != 127 && exitCode != 128) {
+            return false;
+        }
+        String head = stderr == null ? "" : stderr.substring(0, Math.min(stderr.length(), 1024));
+        return looksLikeDockerError(head);
     }
 
     private boolean looksLikeDockerError(String text) {

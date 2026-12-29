@@ -63,6 +63,9 @@ class SubmissionApiIntegrationTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Autowired
+    private com.example.minioj.judge.JudgeProperties judgeProperties;
+
     @BeforeEach
     void reset() {
         jdbc.update("DELETE FROM submission_cases");
@@ -101,6 +104,46 @@ class SubmissionApiIntegrationTest {
                         .content(json(99999999L, "JAVA", "public class Main{}")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("题目不存在"));
+    }
+
+    @Test
+    void csrfFailureOnSubmitApiReturnsChineseJsonMessage() throws Exception {
+        MockHttpSession alice = createUserAndLogin("alice");
+        long problemId = problemIdByTitle("A+B Problem");
+
+        mockMvc.perform(post("/api/submissions").session(alice)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(problemId, "JAVA", "class Main{}")))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.message").value("页面已过期或 CSRF 校验失败，请刷新后重试"));
+    }
+
+    @Test
+    void submissionRateAndQueueLimitsReturnTooManyRequests() throws Exception {
+        MockHttpSession alice = createUserAndLogin("alice");
+        long problemId = problemIdByTitle("A+B Problem");
+        int originalRate = judgeProperties.getSubmissionRatePerMinute();
+        int originalQueue = judgeProperties.getMaxQueuedPerUser();
+        try {
+            judgeProperties.setSubmissionRatePerMinute(2);
+            judgeProperties.setMaxQueuedPerUser(50);
+            assertThat(postSubmission(alice, problemId, "JAVA", "class A1{}").getResponse().getStatus()).isEqualTo(201);
+            assertThat(postSubmission(alice, problemId, "JAVA", "class A2{}").getResponse().getStatus()).isEqualTo(201);
+            MvcResult thirdByRate = postSubmission(alice, problemId, "JAVA", "class A3{}");
+            assertThat(thirdByRate.getResponse().getStatus()).isEqualTo(429);
+            assertThat(thirdByRate.getResponse().getContentAsString()).contains("提交过于频繁");
+
+            judgeProperties.setSubmissionRatePerMinute(0);
+            judgeProperties.setMaxQueuedPerUser(2);
+            // Two PENDING submissions already exist above, so a new one hits the queue cap.
+            MvcResult blockedByQueue = postSubmission(alice, problemId, "JAVA", "class A4{}");
+            assertThat(blockedByQueue.getResponse().getStatus()).isEqualTo(429);
+            assertThat(blockedByQueue.getResponse().getContentAsString()).contains("排队中的提交过多");
+        } finally {
+            judgeProperties.setSubmissionRatePerMinute(originalRate);
+            judgeProperties.setMaxQueuedPerUser(originalQueue);
+        }
     }
 
     @Test

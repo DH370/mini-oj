@@ -27,9 +27,12 @@ function Invoke-Captured {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $p = [System.Diagnostics.Process]::Start($psi)
-    $null = $p.StandardOutput.ReadToEnd()
-    $null = $p.StandardError.ReadToEnd()
+    # Read stdout and stderr concurrently to avoid 4KB pipe-buffer deadlocks.
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
     $p.WaitForExit()
+    $null = $outTask.GetAwaiter().GetResult()
+    $null = $errTask.GetAwaiter().GetResult()
     return $p.ExitCode
 }
 
@@ -61,8 +64,21 @@ if ($Action -eq 'stop') {
         }
     }
     if ($ownedRunning) {
-        $null = Invoke-Captured $mysqladmin @('--protocol=tcp', '-h', '127.0.0.1', '-P', "$port", '-u', 'root', 'shutdown')
-        Write-Host "Script-managed MySQL on port $port stopped"
+        $exitCode = Invoke-Captured $mysqladmin @('--protocol=tcp', '-h', '127.0.0.1', '-P', "$port", '-u', 'root', 'shutdown')
+        if ($exitCode -ne 0) {
+            Write-Host "mysqladmin shutdown failed with exit code $exitCode"
+            exit 1
+        }
+        for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 1
+            $aliveProc = Get-Process -Id $ownedPid -ErrorAction SilentlyContinue
+            if ($null -eq $aliveProc) {
+                Write-Host "Script-managed MySQL on port $port stopped"
+                return
+            }
+        }
+        Write-Host "mysqladmin shutdown returned 0 but mysqld (pid $ownedPid) is still running"
+        exit 1
     } else {
         Write-Host "Port $port is not occupied by a script-managed MySQL instance (checked PID file and process path); nothing was stopped"
     }

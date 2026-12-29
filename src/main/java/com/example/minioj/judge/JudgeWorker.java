@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class JudgeWorker {
@@ -75,6 +76,7 @@ public class JudgeWorker {
                         .orderByAsc(TestCase::getId));
         int total = cases.size();
 
+        AtomicBoolean tokenInvalid = new AtomicBoolean(false);
         ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "judge-heartbeat-" + id);
             t.setDaemon(true);
@@ -83,6 +85,7 @@ public class JudgeWorker {
         heartbeat.scheduleAtFixedRate(() -> {
             try {
                 if (!coordinator.heartbeat(id, token)) {
+                    tokenInvalid.set(true);
                     log.warn("stale judge attempt heartbeat rejected, submissionId={}", id);
                 }
             } catch (Exception e) {
@@ -115,6 +118,10 @@ public class JudgeWorker {
                 } else {
                     Verdict last = null;
                     for (int i = 0; i < total; i++) {
+                        if (tokenInvalid.get()) {
+                            log.warn("judge token invalidated, aborting attempt without result write, submissionId={}", id);
+                            return;
+                        }
                         TestCase tc = cases.get(i);
                         int caseNo = i + 1;
                         CaseRunResult r = runner.run(id, token, submission.getLanguage(),

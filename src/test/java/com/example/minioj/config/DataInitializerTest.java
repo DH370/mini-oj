@@ -54,7 +54,7 @@ class DataInitializerTest {
         when(passwordEncoder.encode("new-secret")).thenReturn("new-hash");
         when(problemMapper.selectCount(any())).thenReturn(2L);
 
-        new DataInitializer(userMapper, passwordEncoder, "new-secret", problemMapper, problemService).run();
+        newInitializer("new-secret").run();
 
         assertThat(admin.getPasswordHash()).isEqualTo("new-hash");
         verify(userMapper).updateById(admin);
@@ -66,7 +66,7 @@ class DataInitializerTest {
         when(userMapper.findByUsername("admin")).thenReturn(admin);
         when(problemMapper.selectCount(any())).thenReturn(2L);
 
-        new DataInitializer(userMapper, passwordEncoder, "admin123", problemMapper, problemService).run();
+        newInitializer("admin123").run();
 
         assertThat(admin.getPasswordHash()).isEqualTo("custom-hash");
         verify(passwordEncoder, never()).encode(anyString());
@@ -79,7 +79,7 @@ class DataInitializerTest {
         when(passwordEncoder.encode("new-secret")).thenReturn("hash");
         when(problemMapper.selectCount(any())).thenReturn(2L);
 
-        new DataInitializer(userMapper, passwordEncoder, "new-secret", problemMapper, problemService).run();
+        newInitializer("new-secret").run();
 
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         verify(userMapper).insert(captor.capture());
@@ -101,7 +101,7 @@ class DataInitializerTest {
             return p;
         });
 
-        new DataInitializer(userMapper, passwordEncoder, "admin123", problemMapper, problemService).run();
+        newInitializer("admin123").run();
 
         verify(problemService, times(2)).create(any());
         verify(problemService, times(2)).addCase(eq(7L), any());
@@ -109,8 +109,7 @@ class DataInitializerTest {
 
     @Test
     void blankAdminPasswordFailsWithClearMessage() {
-        DataInitializer init = new DataInitializer(userMapper, passwordEncoder,
-                "   ", problemMapper, problemService);
+        DataInitializer init = newInitializer("   ");
 
         assertThatThrownBy(init::run)
                 .isInstanceOf(IllegalStateException.class)
@@ -121,12 +120,15 @@ class DataInitializerTest {
 
     @Test
     void over72ByteAdminPasswordFailsWithClearMessage() {
-        DataInitializer init = new DataInitializer(userMapper, passwordEncoder,
-                "密".repeat(25), problemMapper, problemService);
+        DataInitializer init = newInitializer("密".repeat(25));
 
         assertThatThrownBy(init::run)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("72");
         verify(userMapper, never()).insert(any(User.class));
+    }
+    private DataInitializer newInitializer(String password) {
+        return new DataInitializer(userMapper, passwordEncoder, password,
+                new ExampleProblemSeeder(userMapper, problemMapper, problemService));
     }
 }

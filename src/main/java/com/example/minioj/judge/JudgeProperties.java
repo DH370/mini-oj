@@ -18,6 +18,25 @@ public class JudgeProperties {
     private long outputLimitBytes = 1048576;
     private int compileOutputLimitChars = 16384;
     private long runTerminationGraceMs = 5000;
+    private int submissionRatePerMinute = 60;
+    private int maxQueuedPerUser = 50;
+
+    public int getSubmissionRatePerMinute() {
+        return submissionRatePerMinute;
+    }
+
+    public void setSubmissionRatePerMinute(int submissionRatePerMinute) {
+        this.submissionRatePerMinute = submissionRatePerMinute;
+    }
+
+    public int getMaxQueuedPerUser() {
+        return maxQueuedPerUser;
+    }
+
+    public void setMaxQueuedPerUser(int maxQueuedPerUser) {
+        this.maxQueuedPerUser = maxQueuedPerUser;
+    }
+
 
     public boolean isEnabled() {
         return enabled;
