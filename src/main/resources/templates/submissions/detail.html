@@ -28,9 +28,10 @@
             <div class="grid-2">
                 <div>
                     <div class="hint">题目</div>
-                    <a th:if="${detail.problemTitle != null}"
+                    <a th:if="${problemVisible and detail.problemTitle != null}"
                        th:href="@{/problems/{id}(id=${submission.problemId})}"
                        th:text="${detail.problemTitle}">题目</a>
+                    <span th:if="${!problemVisible and detail.problemTitle != null}" th:text="${detail.problemTitle}">题目</span>
                     <span th:if="${detail.problemTitle == null}" th:text="|题目 #${submission.problemId}|">题目</span>
                 </div>
                 <div>
@@ -57,6 +58,7 @@
                 </div>
             </div>
         </div>
+        <p id="poll-hint" class="error" style="display:none;"></p>
 
         <h2>源代码</h2>
         <pre class="code" th:text="${submission.sourceCode}">source</pre>

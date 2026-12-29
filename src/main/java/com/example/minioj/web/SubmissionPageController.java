@@ -51,8 +51,13 @@ public class SubmissionPageController {
         boolean admin = isAdmin(principal);
         Submission submission = submissionService.requireVisible(id, principal.getId(), admin);
         SubmissionDetailResponse detail = submissionService.detail(id, principal.getId(), admin);
+        Problem problem = problemMapper.selectById(submission.getProblemId());
+        boolean problemVisible = problem != null
+                && !Boolean.TRUE.equals(problem.getIsDeleted())
+                && (admin || Boolean.TRUE.equals(problem.getIsPublic()));
         model.addAttribute("submission", submission);
         model.addAttribute("detail", detail);
+        model.addAttribute("problemVisible", problemVisible);
         model.addAttribute("isAdmin", admin);
         model.addAttribute("currentUsername", principal.getUsername());
         return "submissions/detail";

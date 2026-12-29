@@ -88,7 +88,7 @@
             </thead>
             <tbody>
             <tr th:each="s : ${mySubmissions}">
-                <td th:text="${s.createdAt != null ? s.createdAt.toString().replace('T',' ').substring(0,19) : ''}">2026-01-01</td>
+                <td th:text="${@dateTimeFormat.format(s.createdAt)}">2026-01-01</td>
                 <td th:text="${s.language}">JAVA</td>
                 <td th:text="${s.status.name() == 'PENDING' ? '排队中' : (s.status.name() == 'JUDGING' ? '判题中' : '已完成')}">排队中</td>
                 <td th:text="${s.result == null ? '-' : s.result.name()}">-</td>

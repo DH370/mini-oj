@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS test_cases (
     is_sample TINYINT(1) NOT NULL DEFAULT 0,
     order_no INT NOT NULL DEFAULT 1,
     INDEX idx_tc_problem (problem_id),
+    UNIQUE KEY uk_tc_problem_order (problem_id, order_no),
     CONSTRAINT fk_tc_problem FOREIGN KEY (problem_id) REFERENCES problems(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -66,3 +67,21 @@ CREATE TABLE IF NOT EXISTS submission_cases (
     INDEX idx_sc_submission (submission_id),
     CONSTRAINT fk_sc_submission FOREIGN KEY (submission_id) REFERENCES submissions(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Existing databases created before this constraint was added still need it:
+-- CREATE TABLE IF NOT EXISTS does not alter an already existing table.
+SET @tc_order_uk_exists = (
+    SELECT COUNT(*)
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'test_cases'
+      AND index_name = 'uk_tc_problem_order'
+);
+SET @tc_order_uk_ddl = IF(
+    @tc_order_uk_exists = 0,
+    'ALTER TABLE test_cases ADD UNIQUE KEY uk_tc_problem_order (problem_id, order_no)',
+    'SELECT 1'
+);
+PREPARE tc_order_uk_stmt FROM @tc_order_uk_ddl;
+EXECUTE tc_order_uk_stmt;
+DEALLOCATE PREPARE tc_order_uk_stmt;

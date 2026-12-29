@@ -3,6 +3,7 @@ package com.example.minioj.web.admin;
 import com.example.minioj.problem.Problem;
 import com.example.minioj.problem.ProblemForm;
 import com.example.minioj.problem.ProblemService;
+import com.example.minioj.problem.TestCase;
 import com.example.minioj.problem.TestCaseForm;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import java.util.List;
 
 @Controller
 @RequestMapping("/admin/problems")
@@ -71,7 +74,9 @@ public class AdminProblemController {
         form.setIsPublic(problem.getIsPublic());
         model.addAttribute("problem", problem);
         model.addAttribute("problemForm", form);
-        model.addAttribute("cases", problemService.allCases(id));
+        List<TestCase> cases = problemService.allCases(id);
+        model.addAttribute("cases", cases);
+        model.addAttribute("nextOrderNo", cases.stream().mapToInt(TestCase::getOrderNo).max().orElse(0) + 1);
         model.addAttribute("editing", true);
         return "admin/problem-cases";
     }

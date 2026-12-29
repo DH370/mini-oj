@@ -27,8 +27,9 @@ public final class DockerCommandBuilder {
         args.add("1");
         args.add("--pids-limit");
         args.add("64");
+        addIsolation(args);
         args.add("-v");
-        args.add(hostDir(attemptDir) + ":/workspace");
+        args.add(hostDir(attemptDir) + ":/workspace:rw");
         args.add("-w");
         args.add("/workspace");
         args.add(language.image());
@@ -39,9 +40,8 @@ public final class DockerCommandBuilder {
             args.add("Main.java");
         } else {
             args.add("python3");
-            args.add("-m");
-            args.add("py_compile");
-            args.add("main.py");
+            args.add("-c");
+            args.add("compile(open('main.py', encoding='utf-8').read(), 'main.py', 'exec')");
         }
         return args;
     }
@@ -62,17 +62,11 @@ public final class DockerCommandBuilder {
         args.add("1");
         args.add("--pids-limit");
         args.add("64");
-        args.add("--read-only");
-        args.add("--tmpfs");
-        args.add("/tmp:rw,noexec,nosuid,size=64m");
+        addIsolation(args);
         args.add("-v");
-        args.add(hostDir(attemptDir) + ":/workspace:rw");
+        args.add(hostDir(attemptDir) + ":/workspace:ro");
         args.add("-w");
         args.add("/workspace");
-        args.add("--cap-drop");
-        args.add("ALL");
-        args.add("--security-opt");
-        args.add("no-new-privileges");
         args.add(language.image());
         if (language == Language.JAVA) {
             args.add("java");
@@ -83,9 +77,24 @@ public final class DockerCommandBuilder {
             args.add("Main");
         } else {
             args.add("python3");
+            args.add("-B");
             args.add("main.py");
         }
         return args;
+    }
+
+    private static void addIsolation(List<String> args) {
+        args.add("--user");
+        args.add("65534:65534");
+        args.add("--ulimit");
+        args.add("nofile=256:256");
+        args.add("--read-only");
+        args.add("--tmpfs");
+        args.add("/tmp:rw,noexec,nosuid,size=64m,mode=1777");
+        args.add("--cap-drop");
+        args.add("ALL");
+        args.add("--security-opt");
+        args.add("no-new-privileges");
     }
 
     private static String hostDir(Path attemptDir) {

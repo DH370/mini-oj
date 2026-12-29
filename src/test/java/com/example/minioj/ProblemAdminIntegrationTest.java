@@ -3,6 +3,7 @@ package com.example.minioj;
 import com.example.minioj.config.DataInitializer;
 import com.example.minioj.problem.Problem;
 import com.example.minioj.problem.ProblemMapper;
+import com.example.minioj.problem.ProblemService;
 import com.example.minioj.problem.TestCase;
 import com.example.minioj.problem.TestCaseMapper;
 import com.example.minioj.user.Role;
@@ -24,6 +25,11 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -56,6 +62,8 @@ class ProblemAdminIntegrationTest {
     private UserMapper userMapper;
     @Autowired
     private PasswordEncoder passwordEncoder;
+    @Autowired
+    private ProblemService problemService;
 
     @BeforeEach
     void reset() {
@@ -263,6 +271,39 @@ class ProblemAdminIntegrationTest {
     }
 
     @Test
+    void duplicateOrderNoIsRejectedOnAddAndUpdate() throws Exception {
+        MockHttpSession admin = admin();
+        createProblem(admin, "顺序号题", "true").andExpect(status().is3xxRedirection());
+        long id = problemIdByTitle("顺序号题");
+
+        mockMvc.perform(post("/admin/problems/" + id + "/cases").session(admin).with(csrf())
+                        .param("input", "10 20")
+                        .param("expectedOutput", "30")
+                        .param("orderNo", "1"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(caseCount(id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM test_cases WHERE problem_id = ? AND order_no = 1", Integer.class, id)).isEqualTo(1);
+
+        mockMvc.perform(post("/admin/problems/" + id + "/cases").session(admin).with(csrf())
+                        .param("input", "1 2")
+                        .param("expectedOutput", "3")
+                        .param("orderNo", "2"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(caseCount(id)).isEqualTo(2);
+        Long secondId = jdbc.queryForObject(
+                "SELECT id FROM test_cases WHERE problem_id = ? AND order_no = 2", Long.class, id);
+
+        mockMvc.perform(post("/admin/problems/" + id + "/cases/" + secondId).session(admin).with(csrf())
+                        .param("input", "1 2")
+                        .param("expectedOutput", "3")
+                        .param("orderNo", "1"))
+                .andExpect(status().is3xxRedirection());
+        assertThat(jdbc.queryForObject(
+                "SELECT order_no FROM test_cases WHERE id = ?", Integer.class, secondId)).isEqualTo(2);
+    }
+
+    @Test
     void softDeleteHidesProblemFromPublicButKeepsHistoryVisibleToAdmin() throws Exception {
         MockHttpSession admin = admin();
         long id = problemIdByTitle("A+B Problem");
@@ -348,5 +389,49 @@ class ProblemAdminIntegrationTest {
                 .andExpect(redirectedUrlPattern("**/login"));
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM problems", Integer.class)).isEqualTo(before);
+    }
+
+    @Test
+    void concurrentDeletesOfTheLastTwoCasesLeaveOneCase() throws Exception {
+        long id = problemIdByTitle("A+B Problem");
+        List<TestCase> cases = problemService.allCases(id);
+        assertThat(cases).hasSize(2);
+        long firstId = cases.get(0).getId();
+        long secondId = cases.get(1).getId();
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> first = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    problemService.deleteCase(id, firstId);
+                    return true;
+                } catch (IllegalArgumentException e) {
+                    return false;
+                }
+            });
+            Future<Boolean> second = pool.submit(() -> {
+                ready.countDown();
+                start.await();
+                try {
+                    problemService.deleteCase(id, secondId);
+                    return true;
+                } catch (IllegalArgumentException e) {
+                    return false;
+                }
+            });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            boolean firstDeleted = first.get(10, TimeUnit.SECONDS);
+            boolean secondDeleted = second.get(10, TimeUnit.SECONDS);
+
+            assertThat((firstDeleted ? 1 : 0) + (secondDeleted ? 1 : 0)).isEqualTo(1);
+            assertThat(caseCount(id)).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

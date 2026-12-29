@@ -66,7 +66,7 @@ Spring Boot App（单体）
 - `submissions(id, problem_id, user_id, language[JAVA|PYTHON], source_code MEDIUMTEXT, status[PENDING|JUDGING|FINISHED], result[AC|WA|TLE|MLE|CE|RE|OLE|SE] NULL, passed_cases INT, total_cases INT, time_used_ms INT, memory_used_kb INT, compile_output TEXT, judge_token VARCHAR(36), judge_heartbeat_at, started_at, finished_at, created_at)`；索引 `(status, id)`、`(problem_id, created_at)`、`(user_id, created_at)`
 - `submission_cases(id, submission_id, case_no INT, status VARCHAR(16), time_ms INT, memory_kb INT, output_preview VARCHAR(500) NULL)`；只记录已执行的用例
 
-初始化：`schema.sql` 建表；`DataInitializer` 写入默认管理员与示例题目，初始密码可通过环境变量 `OJ_ADMIN_PASSWORD` 覆盖。
+初始化：`schema.sql` 建表；`DataInitializer` 写入默认管理员与示例题目。管理员首次创建时使用 `OJ_ADMIN_PASSWORD`（默认 `admin123`）作为初始密码；若 `admin` 已存在、配置的密码不是默认值且与当前哈希不匹配，启动时更新管理员密码。测试点表对 `(problem_id, order_no)` 建唯一约束。
 
 ## 7. 页面与接口
 
@@ -83,6 +83,8 @@ JSON 接口（供页面 JS 调用）：
 - `POST /api/submissions`：`{problemId, language, sourceCode}` → `{id}`；需登录，CSRF 保护
 - `GET /api/submissions/{id}`：本人或管理员可见，返回状态、结果、各用例状态（隐藏用例只返回状态与耗时，不返回输入/期望输出）
 
+未登录或会话过期访问 `/api/**` 时返回 HTTP 401 与 JSON `{"error":"未登录或会话已过期"}`；页面请求仍重定向到 `/login`，带 `expired` 参数时登录页显示“登录已过期，请重新登录”。提交详情页的判题轮询在前端检测到 401 后停止并跳转登录。
+
 权限：匿名可看公开题与样例；USER 可提交、看自己的提交；ADMIN 管理题目/测试点、可看所有提交。
 
 ## 8. 判题流程
@@ -90,18 +92,19 @@ JSON 接口（供页面 JS 调用）：
 1. 提交写入 `submissions`，`status=PENDING`。
 2. Worker 循环（默认 2 个线程）原子领取：`SELECT id FROM submissions WHERE status='PENDING' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`，事务内改为 `JUDGING` 并写 `judge_token`、`started_at`。
 3. 崩溃恢复：Worker 判题期间定期刷新 `judge_heartbeat_at`；心跳超过 60 秒未更新的 `JUDGING` 提交会被重置为 `PENDING` 重试。
-4. 准备临时目录 `oj-judge/{submissionId}/`，写入 `Main.java` 或 `main.py`，bind mount 到容器 `/workspace`。
+4. 准备临时目录 `{oj.judge.work-dir}/{submissionId}-{judge_token}/`，写入 `Main.java` 或 `main.py`；在 POSIX 文件系统上为目录/源文件授予容器用户可访问权限，再 bind mount 到容器 `/workspace`。
 5. 编译阶段（限时 15s，不联网）：
-   - Java：`docker run --rm --network none --memory 512m --cpus 1 --pids-limit 64 -v <dir>:/workspace -w /workspace eclipse-temurin:17-jdk javac -encoding UTF-8 Main.java`；编译失败 → 整体 CE，保留编译输出（截断）；
-   - Python：`python3 -m py_compile main.py`，失败 → CE。
+   - 编译容器使用 `--user 65534:65534`、`--ulimit nofile=256:256`、`--read-only`、`--tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777`、`--cap-drop ALL`、`--security-opt no-new-privileges`，同一判题目录以 `:/workspace:rw` 挂载（仅编译容器可写，用于输出 `Main.class`）。
+   - Java：`javac -encoding UTF-8 Main.java`；Python：`python3 -c "compile(open('main.py', encoding='utf-8').read(), 'main.py', 'exec')"`（只做语法检查，不产生 `__pycache__`）；编译失败或超时 → 整体 CE，保留编译输出（截断），Docker 基础设施错误 → SE。
 6. 逐个执行测试点（按 `order_no`）：
-   - Java：`java -Xmx{heapLimit}M -cp /workspace Main`（`heapLimit = max(64, floor(memory_limit_mb × 0.6))`，为 JVM 非堆内存留出余量）；Python：`python3 main.py`。
-   - 运行容器包含 `--network none`、`--memory {limit}m --memory-swap {limit}m`、`--cpus 1`、`--pids-limit 64`、`--read-only`、`--tmpfs /tmp:rw,noexec,nosuid,size=64m`、`--cap-drop ALL`、`--security-opt no-new-privileges` 等参数；超时则 `docker kill` 并判 TLE；容器用后 `docker rm -f`。
-   - 输出上限由监督程序边读边累计，超过 1 MiB 立即终止并判 OLE。
+   - Java：`java -Xmx{heapLimit}M -cp /workspace Main`（`heapLimit = max(64, floor(memory_limit_mb × 0.6))`，为 JVM 非堆内存留出余量）；Python：`python3 -B main.py`。
+   - 运行容器包含 `--network none`、`--memory {limit}m --memory-swap {limit}m`、`--cpus 1`、`--pids-limit 64`、`--user 65534:65534`、`--ulimit nofile=256:256`、`--read-only`、`--tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777`、`--cap-drop ALL`、`--security-opt no-new-privileges`，判题目录以 `:/workspace:ro` **只读**挂载；程序只能写 `/tmp`。容器用后 `docker rm -f`。
+   - 超时：watchdog 在 `ceil(time_limit_ms × 语言系数)` 到期后设置 TIMEOUT 并 `docker kill`，之后每 500ms 重试；Worker 对 `docker run` 进程的最长等待时间为该时限加 `oj.judge.run-termination-grace-ms`（默认 5000ms），仍未退出时强制销毁宿主进程并继续后续清理，避免判题线程无限阻塞。OLE 路径同理，且终止原因一旦设置不会被后续 TIMEOUT 覆盖。
+   - 输出上限由监督程序边读边累计，超过 1 MiB 立即异步终止容器并判 OLE；stderr 只保留前 64 KiB 用于错误识别。
    - 遇到第一个非 AC 的用例即停止，后续用例不写入明细；全部通过则整体为 AC。
 7. 结束时写回提交整体结果、通过用例数、总耗时、最大内存、`finished_at`。
 
-安全边界：Docker 默认共享宿主内核，本沙箱是资源与基本隔离层面的基线，不是对抗强攻击者的安全边界；仅用于本地或私有演示。gVisor、nsjail、自定义 seccomp 等强化方案不在当前范围内。
+安全边界：Docker 默认共享宿主内核，本沙箱是资源与基本隔离层面的基线，不是对抗强攻击者或多租户公网部署的安全边界；仅用于本地或私有演示。当前容器以非 root 用户运行、工作目录只读、仅 `/tmp` 为受限大小的可写 tmpfs；未实现自定义 seccomp 策略、系统调用过滤或 gVisor/nsjail 等强化方案。
 
 ## 9. 并发与一致性
 
@@ -109,7 +112,8 @@ JSON 接口（供页面 JS 调用）：
 - 提交接口不设幂等键；重复点击会产生多条提交，属于预期行为。
 - 每次领取生成新的 `judge_token`（UUID）。Worker 判题期间每 10 秒刷新 `judge_heartbeat_at`；仅当 `status='JUDGING'` 且心跳超过 60 秒未更新时，才可被恢复任务重置为 `PENDING`。
 - 所有结果回写使用条件更新 `UPDATE submissions SET ... WHERE id=? AND status='JUDGING' AND judge_token=?`，更新 0 行则丢弃本次结果（被接手或重置的旧 Worker 不会覆盖新结果）。容器名包含 submissionId 与 token，避免新旧尝试冲突。
-- 测试覆盖：崩溃后恢复、旧 token 回写失败、多 Worker 并发领取互不重复。
+- 题目测试点编辑并发：新增/修改/删除测试点前对题目行执行 `SELECT ... FOR UPDATE`，并依赖 `(problem_id, order_no)` 唯一约束；删除测试点前在持锁事务内检查剩余数量，因此即使并发删除最后两个测试点也至少保留一个。
+- 测试覆盖：崩溃后恢复、旧 token 回写失败、多 Worker 并发领取互不重复、测试点顺序号唯一、并发删除最后两个测试点仍保留一个。
 
 ## 10. 判定规则
 
@@ -124,6 +128,8 @@ JSON 接口（供页面 JS 调用）：
 
 编译失败 → CE。
 
+终止原因优先级中，OLE 与 TIMEOUT 由监督程序在触发时通过 CAS 写入唯一原因，后续超时重试不会把 OLE 覆盖成 TLE；强制收敛只影响宿主进程何时被 `Process.destroyForcibly()`，不改变已记录的原因。
+
 输出比较规则：统一 `\r\n`→`\n`；逐行去掉行尾空格/制表符；去掉末尾空行；其余精确比较。不忽略行首空白、行内空白与行中间的空白行。
 
 内存与限制语义：
@@ -135,11 +141,11 @@ JSON 接口（供页面 JS 调用）：
 
 ## 11. 排行榜
 
-只统计 `is_public=1` 的题目与 `USER` 角色；同一用户同一题的多次 AC 只计一次；排序规则为“通过题目数（去重）降序 → 总提交次数升序 → 首次 AC 时间升序”。展示列：名次、用户名、通过题数、总提交数。用 SQL 聚合实现，不建汇总表。
+只统计 `USER` 角色，以及 `is_public=1` 且 `is_deleted=0` 的题目上的提交；同一用户同一题的多次 AC 只计一次；排序规则为“通过题目数（去重）降序 → 总提交次数升序 → 首次 AC 时间升序”。其中 `通过题数`、`首次 AC 时间` 和 `总提交数` 使用同一题目范围，私有题或已软删除题上的提交不计入任何一项；管理员不计入排名。展示列：名次、用户名、通过题数、总提交数。用 SQL 聚合实现，不建汇总表。
 
 ## 12. 题目与测试点编辑/删除
 
-题目采用软删除（`problems.is_deleted=1`）：列表隐藏，但历史提交详情仍可查看。测试点采用硬删除，`submission_cases` 只存 `case_no` 与结果，不引用测试点表。编辑题目、测试点或时间/内存限制不会自动重判历史提交，历史结果保留为当时结果；重判功能不在当前范围内。管理员保存题目时至少需要 1 个测试点。
+题目采用软删除（`problems.is_deleted=1`）：列表隐藏，历史提交详情仍可查看，但题目不可见时详情页只显示纯文本标题、不提供跳转链接（管理员仍可访问）。测试点采用硬删除，`submission_cases` 只存 `case_no` 与结果，不引用测试点表。测试点新增/修改前校验同一题目的 `order_no` 不重复，并在事务中锁题目行；编辑或删除测试点不会自动重判历史提交，历史结果保留为当时结果；重判功能不在当前范围内。管理员保存题目时至少需要 1 个测试点，删除最后一个测试点的并发请求会被串行化拒绝。
 
 ## 13. 参考资料
 

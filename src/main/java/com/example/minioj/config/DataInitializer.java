@@ -9,6 +9,8 @@ import com.example.minioj.problem.TestCaseForm;
 import com.example.minioj.user.Role;
 import com.example.minioj.user.User;
 import com.example.minioj.user.UserMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -18,6 +20,9 @@ import java.time.LocalDateTime;
 
 @Component
 public class DataInitializer implements CommandLineRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
+    static final String DEFAULT_ADMIN_PASSWORD = "admin123";
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
@@ -39,13 +44,22 @@ public class DataInitializer implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        if (userMapper.findByUsername("admin") == null) {
+        User existingAdmin = userMapper.findByUsername("admin");
+        if (existingAdmin == null) {
             User admin = new User();
             admin.setUsername("admin");
             admin.setPasswordHash(passwordEncoder.encode(adminPassword));
             admin.setRole(Role.ADMIN);
             admin.setCreatedAt(LocalDateTime.now());
             userMapper.insert(admin);
+            if (DEFAULT_ADMIN_PASSWORD.equals(adminPassword)) {
+                log.warn("已创建默认管理员 admin，密码为默认值；请设置 OJ_ADMIN_PASSWORD 并重启以更新密码");
+            }
+        } else if (adminPassword != null && !DEFAULT_ADMIN_PASSWORD.equals(adminPassword)
+                && !passwordEncoder.matches(adminPassword, existingAdmin.getPasswordHash())) {
+            existingAdmin.setPasswordHash(passwordEncoder.encode(adminPassword));
+            userMapper.updateById(existingAdmin);
+            log.info("已根据 OJ_ADMIN_PASSWORD 更新管理员 admin 的密码");
         }
         if (problemMapper.selectCount(null) == 0) {
             seedProblem("A+B Problem", "输入两个整数 a、b，输出它们的和。",

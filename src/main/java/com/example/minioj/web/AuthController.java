@@ -3,6 +3,7 @@ package com.example.minioj.web;
 import com.example.minioj.user.Role;
 import com.example.minioj.user.User;
 import com.example.minioj.user.UserMapper;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -63,7 +64,13 @@ public class AuthController {
         user.setPasswordHash(passwordEncoder.encode(password));
         user.setRole(Role.USER);
         user.setCreatedAt(LocalDateTime.now());
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            model.addAttribute("error", "用户名已存在");
+            model.addAttribute("username", username);
+            return "register";
+        }
 
         return "redirect:/login?registered";
     }

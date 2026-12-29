@@ -104,7 +104,7 @@
         </div>
         <div class="row-actions" style="margin-top:0.5rem; align-items:center;">
             <label><input type="checkbox" name="isSample" value="true"> 样例</label>
-            <label>顺序号 <input type="number" name="orderNo" value="1" min="1" max="1000" required style="width:6rem; display:inline-block;"></label>
+            <label>顺序号 <input type="number" name="orderNo" th:value="${nextOrderNo}" min="1" max="1000" required style="width:6rem; display:inline-block;"></label>
             <button type="submit">新增测试点</button>
         </div>
     </form>

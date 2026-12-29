@@ -2,6 +2,7 @@ package com.example.minioj.judge;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
@@ -14,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -41,9 +43,18 @@ public class DockerCodeRunner implements CodeRunner {
     };
 
     private final JudgeProperties props;
+    private final ProcessStarter processStarter;
 
+    @Autowired
     public DockerCodeRunner(JudgeProperties props) {
+        this(props, (command, redirectErrorStream) -> new ProcessBuilder(command)
+                .redirectErrorStream(redirectErrorStream)
+                .start());
+    }
+
+    DockerCodeRunner(JudgeProperties props, ProcessStarter processStarter) {
         this.props = props;
+        this.processStarter = processStarter;
     }
 
     @Override
@@ -52,8 +63,9 @@ public class DockerCodeRunner implements CodeRunner {
         String containerName = "oj-compile-" + submissionId + "-" + judgeToken;
         try {
             Files.createDirectories(attemptDir);
-            Files.writeString(attemptDir.resolve(language.sourceFileName()),
-                    sourceCode == null ? "" : sourceCode, StandardCharsets.UTF_8);
+            Path sourceFile = attemptDir.resolve(language.sourceFileName());
+            Files.writeString(sourceFile, sourceCode == null ? "" : sourceCode, StandardCharsets.UTF_8);
+            grantContainerAccess(attemptDir, sourceFile);
         } catch (IOException e) {
             return new CompileResult(false, true, "无法准备编译目录: " + e.getMessage());
         }
@@ -63,7 +75,7 @@ public class DockerCodeRunner implements CodeRunner {
         command.addAll(DockerCommandBuilder.compileArgs(containerName, attemptDir, language));
         Process process;
         try {
-            process = new ProcessBuilder(command).start();
+            process = processStarter.start(command, false);
         } catch (IOException e) {
             return new CompileResult(false, true, "无法启动 docker: " + e.getMessage());
         }
@@ -123,7 +135,7 @@ public class DockerCodeRunner implements CodeRunner {
 
         Process process;
         try {
-            process = new ProcessBuilder(command).redirectErrorStream(false).start();
+            process = processStarter.start(command, false);
         } catch (IOException e) {
             return new CaseRunResult(Termination.COMPLETED, false, -1, "", "", 0L, 0L, true);
         }
@@ -136,6 +148,20 @@ public class DockerCodeRunner implements CodeRunner {
         AtomicLong totalBytes = new AtomicLong();
         AtomicReference<Termination> stopReason = new AtomicReference<>();
         AtomicBoolean sawOom = new AtomicBoolean(false);
+        AtomicBoolean killInFlight = new AtomicBoolean(false);
+        Runnable requestKill = () -> {
+            if (killInFlight.compareAndSet(false, true)) {
+                Thread t = new Thread(() -> {
+                    try {
+                        killContainer(containerName);
+                    } finally {
+                        killInFlight.set(false);
+                    }
+                }, "judge-kill-" + containerName);
+                t.setDaemon(true);
+                t.start();
+            }
+        };
 
         Thread stdoutReader = new Thread(() -> {
             try (InputStream in = process.getInputStream()) {
@@ -148,7 +174,7 @@ public class DockerCodeRunner implements CodeRunner {
                         stdout.write(buf, 0, Math.min(n, remaining));
                     }
                     if (total > outputLimitBytes && stopReason.compareAndSet(null, Termination.OUTPUT_LIMIT)) {
-                        killContainerAsync(containerName);
+                        requestKill.run();
                     }
                 }
             } catch (IOException ignored) {
@@ -179,7 +205,7 @@ public class DockerCodeRunner implements CodeRunner {
                     int keep = Math.min(combined.length, 32);
                     window = Arrays.copyOfRange(combined, combined.length - keep, combined.length);
                     if (total > outputLimitBytes && stopReason.compareAndSet(null, Termination.OUTPUT_LIMIT)) {
-                        killContainerAsync(containerName);
+                        requestKill.run();
                     }
                 }
             } catch (IOException ignored) {
@@ -207,21 +233,37 @@ public class DockerCodeRunner implements CodeRunner {
             t.setDaemon(true);
             return t;
         });
-        ScheduledFuture<?> timeoutFuture = watchdog.schedule(() -> {
-            if (process.isAlive() && stopReason.compareAndSet(null, Termination.TIMEOUT)) {
-                killContainerAsync(containerName);
+        long graceMs = Math.max(0L, props.getRunTerminationGraceMs());
+        long maxWaitMs = allowedMs + graceMs;
+        ScheduledFuture<?> timeoutFuture = watchdog.scheduleAtFixedRate(() -> {
+            if (!process.isAlive()) {
+                return;
             }
-        }, allowedMs, TimeUnit.MILLISECONDS);
+            Termination reason = stopReason.get();
+            if (reason == null) {
+                if (stopReason.compareAndSet(null, Termination.TIMEOUT)) {
+                    requestKill.run();
+                }
+            } else if (reason == Termination.TIMEOUT || reason == Termination.OUTPUT_LIMIT) {
+                requestKill.run();
+            }
+        }, allowedMs, 500, TimeUnit.MILLISECONDS);
 
         boolean interrupted = false;
         try {
             try {
-                process.waitFor();
+                boolean finished = process.waitFor(maxWaitMs, TimeUnit.MILLISECONDS);
+                if (!finished) {
+                    stopReason.compareAndSet(null, Termination.TIMEOUT);
+                    killContainer(containerName);
+                    process.destroyForcibly();
+                    process.waitFor(2000, TimeUnit.MILLISECONDS);
+                }
             } catch (InterruptedException e) {
                 interrupted = true;
                 Thread.currentThread().interrupt();
                 stopReason.set(Termination.COMPLETED);
-                killContainerAsync(containerName);
+                requestKill.run();
                 process.destroyForcibly();
             }
             long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
@@ -276,6 +318,19 @@ public class DockerCodeRunner implements CodeRunner {
                 .resolve(submissionId + "-" + judgeToken);
     }
 
+    private void grantContainerAccess(Path dir, Path sourceFile) {
+        try {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxrwx"));
+            Files.setPosixFilePermissions(sourceFile, PosixFilePermissions.fromString("rw-rw-rw-"));
+        } catch (IOException | UnsupportedOperationException e) {
+            dir.toFile().setReadable(true, false);
+            dir.toFile().setWritable(true, false);
+            dir.toFile().setExecutable(true, false);
+            sourceFile.toFile().setReadable(true, false);
+            sourceFile.toFile().setWritable(true, false);
+        }
+    }
+
     private Thread pumpText(InputStream in, BoundedText sink) {
         Thread t = new Thread(() -> {
             try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
@@ -308,10 +363,8 @@ public class DockerCodeRunner implements CodeRunner {
     private InspectResult inspect(String containerName) {
         Process p = null;
         try {
-            p = new ProcessBuilder(props.getDockerBin(), "inspect", "--format",
-                    "{{.State.OOMKilled}}|{{.State.ExitCode}}", containerName)
-                    .redirectErrorStream(true)
-                    .start();
+            p = processStarter.start(List.of(props.getDockerBin(), "inspect", "--format",
+                    "{{.State.OOMKilled}}|{{.State.ExitCode}}", containerName), true);
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 return null;
@@ -343,11 +396,7 @@ public class DockerCodeRunner implements CodeRunner {
 
     private void killContainer(String containerName) {
         try {
-            Process p = new ProcessBuilder(props.getDockerBin(), "kill", containerName)
-                    .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
+            Process p = processStarter.start(List.of(props.getDockerBin(), "kill", containerName), true);
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
             }
@@ -358,19 +407,9 @@ public class DockerCodeRunner implements CodeRunner {
         }
     }
 
-    private void killContainerAsync(String containerName) {
-        Thread t = new Thread(() -> killContainer(containerName), "judge-kill-" + containerName);
-        t.setDaemon(true);
-        t.start();
-    }
-
     private void removeContainer(String containerName) {
         try {
-            Process p = new ProcessBuilder(props.getDockerBin(), "rm", "-f", containerName)
-                    .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
+            Process p = processStarter.start(List.of(props.getDockerBin(), "rm", "-f", containerName), true);
             if (!p.waitFor(5, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
             }
@@ -390,6 +429,11 @@ public class DockerCodeRunner implements CodeRunner {
     }
 
     private record InspectResult(boolean oomKilled, int exitCode) {
+    }
+
+    @FunctionalInterface
+    interface ProcessStarter {
+        Process start(List<String> command, boolean redirectErrorStream) throws IOException;
     }
 
     private static final class BoundedText {

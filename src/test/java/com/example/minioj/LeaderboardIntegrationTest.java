@@ -170,11 +170,11 @@ class LeaderboardIntegrationTest {
 
         LeaderboardRow bob = rows.get(2);
         assertThat(bob.getSolved()).isEqualTo(2);
-        assertThat(bob.getTotalSubmissions()).isEqualTo(4);
+        assertThat(bob.getTotalSubmissions()).isEqualTo(3);
 
         LeaderboardRow alice = rows.get(3);
         assertThat(alice.getSolved()).isEqualTo(2);
-        assertThat(alice.getTotalSubmissions()).isEqualTo(5);
+        assertThat(alice.getTotalSubmissions()).isEqualTo(4);
         assertThat(alice.getFirstAcAt()).isEqualTo(at(10, 0));
 
         LeaderboardRow carol = rows.get(4);

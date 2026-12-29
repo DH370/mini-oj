@@ -170,13 +170,20 @@ class AuthIntegrationTest {
     @Test
     void protectedPageRequiresLoginAndLogoutWorks() throws Exception {
         mockMvc.perform(get("/api/anything"))
-                .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(containsString("未登录或会话已过期")));
 
         registerAlice();
         MockHttpSession session = login("alice", "secret1");
         mockMvc.perform(post("/logout").session(session).with(csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/login?logout"));
+    }
+
+    @Test
+    void loginPageShowsExpiredNotice() throws Exception {
+        mockMvc.perform(get("/login").param("expired", ""))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("登录已过期，请重新登录")));
     }
 }

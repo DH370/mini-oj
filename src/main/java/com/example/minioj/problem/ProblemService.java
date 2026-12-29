@@ -118,8 +118,9 @@ public class ProblemService {
 
     @Transactional
     public TestCase addCase(long problemId, TestCaseForm form) {
-        requireProblem(problemId);
+        lockProblem(problemId);
         validateCaseForm(form);
+        requireUniqueOrderNo(problemId, form.getOrderNo(), null);
         TestCase testCase = new TestCase();
         testCase.setProblemId(problemId);
         testCase.setInput(form.getInput() == null ? "" : form.getInput());
@@ -132,8 +133,10 @@ public class ProblemService {
 
     @Transactional
     public TestCase updateCase(long problemId, long caseId, TestCaseForm form) {
+        lockProblem(problemId);
         TestCase testCase = requireCaseOfProblem(problemId, caseId);
         validateCaseForm(form);
+        requireUniqueOrderNo(problemId, form.getOrderNo(), caseId);
         testCase.setInput(form.getInput() == null ? "" : form.getInput());
         testCase.setExpectedOutput(form.getExpectedOutput());
         testCase.setIsSample(Boolean.TRUE.equals(form.getIsSample()));
@@ -144,6 +147,7 @@ public class ProblemService {
 
     @Transactional
     public void deleteCase(long problemId, long caseId) {
+        lockProblem(problemId);
         TestCase testCase = requireCaseOfProblem(problemId, caseId);
         Long count = testCaseMapper.selectCount(new LambdaQueryWrapper<TestCase>()
                 .eq(TestCase::getProblemId, problemId));
@@ -183,9 +187,22 @@ public class ProblemService {
         }
     }
 
-    private void requireProblem(long problemId) {
-        if (problemMapper.selectById(problemId) == null) {
+    private void lockProblem(long problemId) {
+        if (problemMapper.selectByIdForUpdate(problemId) == null) {
             throw new IllegalArgumentException("题目不存在");
+        }
+    }
+
+    private void requireUniqueOrderNo(long problemId, Integer orderNo, Long excludingCaseId) {
+        LambdaQueryWrapper<TestCase> query = new LambdaQueryWrapper<TestCase>()
+                .eq(TestCase::getProblemId, problemId)
+                .eq(TestCase::getOrderNo, orderNo);
+        if (excludingCaseId != null) {
+            query.ne(TestCase::getId, excludingCaseId);
+        }
+        Long count = testCaseMapper.selectCount(query);
+        if (count != null && count > 0) {
+            throw new IllegalArgumentException("顺序号已存在");
         }
     }
 

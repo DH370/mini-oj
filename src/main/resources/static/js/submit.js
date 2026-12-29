@@ -56,6 +56,13 @@
             headers: headers,
             body: JSON.stringify({problemId: problemId, language: language, sourceCode: sourceCode})
         }).then(function (response) {
+            if (response.status === 401) {
+                showError('登录已过期，请重新登录');
+                window.setTimeout(function () {
+                    window.location.href = '/login?expired';
+                }, 800);
+                return;
+            }
             if (response.ok) {
                 return response.json().then(function (data) {
                     window.location.href = '/submissions/' + data.id;

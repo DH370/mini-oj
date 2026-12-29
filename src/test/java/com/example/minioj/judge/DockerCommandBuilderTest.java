@@ -36,12 +36,14 @@ class DockerCommandBuilderTest {
                 "--memory-swap", "256m",
                 "--cpus", "1",
                 "--pids-limit", "64",
+                "--user", "65534:65534",
+                "--ulimit", "nofile=256:256",
                 "--read-only",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-                "-v", dirString() + ":/workspace:rw",
-                "-w", "/workspace",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m,mode=1777",
                 "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges",
+                "-v", dirString() + ":/workspace:ro",
+                "-w", "/workspace",
                 "eclipse-temurin:17-jdk",
                 "java", "-Xmx153M", "-XX:-UsePerfData", "-cp", "/workspace", "Main");
         assertThat(args.get(args.size() - 1)).isEqualTo("Main");
@@ -51,9 +53,10 @@ class DockerCommandBuilderTest {
     void pythonRunArgsNoHeapFlag() {
         List<String> args = DockerCommandBuilder.runArgs("oj-run-7-tok-1", dir(), Language.PYTHON, 256);
 
-        assertThat(args).containsSubsequence("python:3.12-slim", "python3", "main.py");
-        assertThat(args.get(args.size() - 3)).isEqualTo("python:3.12-slim");
-        assertThat(args.get(args.size() - 2)).isEqualTo("python3");
+        assertThat(args).containsSubsequence("python:3.12-slim", "python3", "-B", "main.py");
+        assertThat(args.get(args.size() - 4)).isEqualTo("python:3.12-slim");
+        assertThat(args.get(args.size() - 3)).isEqualTo("python3");
+        assertThat(args.get(args.size() - 2)).isEqualTo("-B");
         assertThat(args.get(args.size() - 1)).isEqualTo("main.py");
         assertThat(args).noneMatch(a -> a.startsWith("-Xmx"));
     }
@@ -68,12 +71,17 @@ class DockerCommandBuilderTest {
                 "--memory", "512m",
                 "--cpus", "1",
                 "--pids-limit", "64",
-                "-v", dirString() + ":/workspace",
+                "--user", "65534:65534",
+                "--ulimit", "nofile=256:256",
+                "--read-only",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m,mode=1777",
+                "-v", dirString() + ":/workspace:rw",
                 "-w", "/workspace",
                 "eclipse-temurin:17-jdk",
                 "javac", "-encoding", "UTF-8", "Main.java");
 
         List<String> pythonArgs = DockerCommandBuilder.compileArgs("oj-compile-7-tok", dir(), Language.PYTHON);
-        assertThat(pythonArgs).endsWith("python:3.12-slim", "python3", "-m", "py_compile", "main.py");
+        assertThat(pythonArgs).endsWith("python:3.12-slim", "python3", "-c",
+                "compile(open('main.py', encoding='utf-8').read(), 'main.py', 'exec')");
     }
 }

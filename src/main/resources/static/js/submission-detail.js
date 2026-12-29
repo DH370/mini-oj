@@ -13,6 +13,11 @@
     }
 
     var STATUS_TEXT = {PENDING: '排队中', JUDGING: '判题中', FINISHED: '已完成'};
+    var MAX_POLLS = 600;
+    var MAX_FAILURES = 5;
+    var polls = 0;
+    var failures = 0;
+    var timer = null;
 
     function setText(id, text) {
         var el = document.getElementById(id);
@@ -39,11 +44,44 @@
         });
     }
 
-    var timer = setInterval(function () {
+    function showHint(message) {
+        var hint = document.getElementById('poll-hint');
+        if (hint) {
+            hint.textContent = message;
+            hint.style.display = 'block';
+        }
+    }
+
+    function stop(message) {
+        if (timer !== null) {
+            window.clearTimeout(timer);
+            timer = null;
+        }
+        if (message) {
+            showHint(message);
+        }
+    }
+
+    function schedule(delay) {
+        timer = window.setTimeout(poll, delay);
+    }
+
+    function poll() {
+        timer = null;
+        if (polls >= MAX_POLLS) {
+            stop('判题耗时较长，请稍后刷新页面查看结果');
+            return;
+        }
+        polls += 1;
         fetch('/api/submissions/' + id)
             .then(function (response) {
-                if (!response.ok) {
+                if (response.status === 401) {
+                    stop();
+                    window.location.href = '/login?expired';
                     return null;
+                }
+                if (!response.ok) {
+                    throw new Error('HTTP ' + response.status);
                 }
                 return response.json();
             })
@@ -51,6 +89,7 @@
                 if (!data) {
                     return;
                 }
+                failures = 0;
                 status = data.status;
                 setText('status-text', STATUS_TEXT[status] || status);
                 setText('result-text', data.result == null ? '-' : data.result);
@@ -59,12 +98,21 @@
                 setText('memory-text', data.memoryUsedKb + ' KB');
                 renderCases(data.cases);
                 if (status === 'FINISHED') {
-                    clearInterval(timer);
+                    stop();
                     window.location.reload();
+                    return;
                 }
+                schedule(1000);
             })
             .catch(function () {
-                // Keep polling on transient network errors.
+                failures += 1;
+                if (failures >= MAX_FAILURES) {
+                    stop('无法获取判题状态，请稍后刷新页面重试');
+                    return;
+                }
+                schedule(Math.min(5000, 1000 * failures));
             });
-    }, 1000);
+    }
+
+    schedule(1000);
 })();

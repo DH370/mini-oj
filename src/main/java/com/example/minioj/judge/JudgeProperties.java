@@ -15,6 +15,7 @@ public class JudgeProperties {
     private int compileTimeoutSeconds = 15;
     private long outputLimitBytes = 1048576;
     private int compileOutputLimitChars = 16384;
+    private long runTerminationGraceMs = 5000;
 
     public boolean isEnabled() {
         return enabled;
@@ -94,5 +95,13 @@ public class JudgeProperties {
 
     public void setCompileOutputLimitChars(int compileOutputLimitChars) {
         this.compileOutputLimitChars = compileOutputLimitChars;
+    }
+
+    public long getRunTerminationGraceMs() {
+        return runTerminationGraceMs;
+    }
+
+    public void setRunTerminationGraceMs(long runTerminationGraceMs) {
+        this.runTerminationGraceMs = runTerminationGraceMs;
     }
 }

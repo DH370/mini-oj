@@ -177,8 +177,8 @@ class SubmissionApiIntegrationTest {
 
         mockMvc.perform(post("/api/submissions").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(valid))
-                .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("未登录或会话已过期"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM submissions", Integer.class)).isZero();
 
         MockHttpSession alice = createUserAndLogin("alice");
@@ -238,7 +238,8 @@ class SubmissionApiIntegrationTest {
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/submissions/" + aliceSubmissionId))
-                .andExpect(status().is3xxRedirection());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("未登录或会话已过期"));
         mockMvc.perform(get("/submissions"))
                 .andExpect(status().is3xxRedirection());
 
@@ -297,7 +298,8 @@ class SubmissionApiIntegrationTest {
         assertThat(html).doesNotContain("HIDDEN_IN_X").doesNotContain("HIDDEN_OUT_X").doesNotContain("bob");
 
         mockMvc.perform(get("/api/submissions/" + submissionId))
-                .andExpect(status().is3xxRedirection());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("未登录或会话已过期"));
     }
 
     @Test
@@ -313,6 +315,30 @@ class SubmissionApiIntegrationTest {
                 .andExpect(jsonPath("$.problemTitle").value("A+B Problem"));
         mockMvc.perform(get("/submissions/" + submissionId).session(alice))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("A+B Problem")));
+                .andExpect(content().string(containsString("A+B Problem")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("/problems/" + problemId))));
+
+        jdbc.update("UPDATE problems SET is_deleted = 0, is_public = 0 WHERE id = ?", problemId);
+        mockMvc.perform(get("/submissions/" + submissionId).session(alice))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("A+B Problem")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("/problems/" + problemId))));
+    }
+
+    @Test
+    void exactMinuteTimestampsRenderOnListAndProblemPages() throws Exception {
+        MockHttpSession alice = createUserAndLogin("alice");
+        long problemId = problemIdByTitle("A+B Problem");
+        long submissionId = insertRawSubmission(problemId, userIdByName("alice"), "JAVA",
+                "class Main{}", "FINISHED", "AC", 1, 1);
+        jdbc.update("UPDATE submissions SET created_at = ? WHERE id = ?",
+                LocalDateTime.of(2026, 1, 1, 10, 0), submissionId);
+
+        mockMvc.perform(get("/submissions").session(alice))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("2026-01-01 10:00:00")));
+        mockMvc.perform(get("/problems/" + problemId).session(alice))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("2026-01-01 10:00:00")));
     }
 }
